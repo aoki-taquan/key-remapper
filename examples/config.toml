@@ -1,0 +1,131 @@
+# key-remapper 設定例: 現在の Karabiner-Elements の設定をそのまま移植したもの
+# 置き場所: ~/.config/key-remapper/config.toml (dotfiles から symlink でよい)
+# 保存すると自動で再読み込みされる。`key-remapper check` で検証できる。
+# キー名は Karabiner-Elements の key_code と同じ (別名: cmd / esc / space / eisuu / kana など)。
+# 全機能の例は examples/full.toml を参照。
+
+# ---------------------------------------------------------------------------
+# デバイスに名前を付ける (ID は `key-remapper devices` で確認できる)
+# ---------------------------------------------------------------------------
+
+[devices.realforce]
+vendor_id = 0x0853
+product_id = 0x0146
+
+[devices.thinkpad_trackpoint]
+vendor_id = 0x17EF
+product_id = 0x60E1
+
+[devices.thinkpad_compact]
+vendor_id = 0x17EF
+product_id = 0x60EE
+
+# マウスは pointing = true にしたものだけ占有して変換する (ボタンの置き換えに必要)
+[devices.logicool]
+vendor_id = 0x046D
+product_id = 0xB025
+pointing = true
+
+# ---------------------------------------------------------------------------
+# デバイスごとの 1:1 置き換え (他のすべての処理より先に適用される)
+# devices を書かない = すべてのキーボード。デバイス指定のほうが優先
+# ---------------------------------------------------------------------------
+
+[[device_map]]
+map = { caps_lock = "right_control" }
+
+[[device_map]]
+devices = ["realforce"]
+map = { caps_lock = "fn", left_command = "left_option", left_option = "left_command", right_command = "right_option", right_option = "right_command" }
+
+[[device_map]]
+devices = ["thinkpad_trackpoint"]
+map = { caps_lock = "left_control", left_command = "left_option", left_option = "left_command", right_option = "right_command" }
+
+[[device_map]]
+devices = ["thinkpad_compact"]
+map = { caps_lock = "left_control", left_command = "left_option", left_option = "left_command", right_command = "right_option", right_option = "right_command" }
+
+# ---------------------------------------------------------------------------
+# レイヤー (base は常に有効な一番下のレイヤー。書いていないキーはそのまま)
+# ---------------------------------------------------------------------------
+
+[layers.base]
+# 単押しで英数/かな、押している間は ⌘
+left_command = { alone = "japanese_eisuu", hold = "left_command" }
+right_command = { alone = "japanese_kana", hold = "right_command" }
+# マウスの戻る/進む
+button4 = "cmd+open_bracket"
+button5 = "cmd+close_bracket"
+
+# ---------------------------------------------------------------------------
+# ルール (修飾キー付きの置き換え。条件付き)
+# ---------------------------------------------------------------------------
+
+[app_groups]
+emacs_cursor = [
+  '^com\.microsoft\.Word$',
+  '^com\.microsoft\.Excel$',
+  '^com\.microsoft\.Powerpoint$',
+  '^com\.microsoft\.onenote\.mac$',
+  '^com\.microsoft\.Outlook$',
+  '^com\.microsoft\.teams2?$',
+  '^com\.tinyspeck\.slackmacgap$',
+  '^com\.hnc\.Discord$',
+  '^notion\.id$',
+  '^md\.obsidian$',
+  '^com\.linear',
+  '^com\.google\.Chrome$',
+  '^com\.google\.Chrome\.beta$',
+  '^com\.microsoft\.edgemac$',
+  '^company\.thebrowser\.Browser$',
+  '^com\.openai\.atlas$',
+]
+
+[[rule]]
+from = "ctrl+a"
+optional = ["shift"]
+to = "cmd+left_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+e"
+optional = ["shift"]
+to = "cmd+right_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+b"
+optional = ["shift"]
+to = "left_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+f"
+optional = ["shift"]
+to = "right_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+p"
+optional = ["shift"]
+to = "up_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+n"
+optional = ["shift"]
+to = "down_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+d"
+optional = ["shift"]
+to = "delete_forward"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+h"
+optional = ["shift"]
+to = "delete_or_backspace"
+when = { app = ["@emacs_cursor"] }

@@ -1,0 +1,35 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		B1000000000000000000001 = {isa = PBXBuildFile; fileRef = B1000000000000000000002; };
+		B1000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		B1000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "key-remapper-vhid.entitlements"; sourceTree = "<group>"; };
+		B1000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "key-remapper-vhid.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B1000000000000000000010 = {isa = PBXGroup; children = (B1000000000000000000002, B1000000000000000000003, B1000000000000000000012); sourceTree = "<group>"; };
+		B1000000000000000000012 = {isa = PBXGroup; children = (B1000000000000000000004); name = Products; sourceTree = "<group>"; };
+		B1000000000000000000020 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B1000000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+		B1000000000000000000030 = {isa = PBXNativeTarget; buildConfigurationList = B1000000000000000000050; buildPhases = (B1000000000000000000020); buildRules = (); dependencies = (); name = "key-remapper-vhid"; productName = "key-remapper-vhid"; productReference = B1000000000000000000004; productType = "com.apple.product-type.application"; };
+		B1000000000000000000040 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600; TargetAttributes = {B1000000000000000000030 = {CreatedOnToolsVersion = 16.0; }; }; }; buildConfigurationList = B1000000000000000000060; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = B1000000000000000000010; productRefGroup = B1000000000000000000012; projectDirPath = ""; projectRoot = ""; targets = (B1000000000000000000030); };
+		B1000000000000000000051 = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_STYLE = Automatic;
+			CODE_SIGN_ENTITLEMENTS = "key-remapper-vhid.entitlements";
+			PRODUCT_BUNDLE_IDENTIFIER = "com.a-taquan.key-remapper";
+			PRODUCT_NAME = "key-remapper-vhid";
+			GENERATE_INFOPLIST_FILE = YES;
+			INFOPLIST_KEY_LSUIElement = YES;
+			MARKETING_VERSION = 0.2.0;
+			CURRENT_PROJECT_VERSION = 1;
+			MACOSX_DEPLOYMENT_TARGET = 15.0;
+			SWIFT_VERSION = 5.0;
+			SDKROOT = macosx;
+			ENABLE_HARDENED_RUNTIME = YES;
+		}; name = Release; };
+		B1000000000000000000061 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; }; name = Release; };
+		B1000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (B1000000000000000000051); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		B1000000000000000000060 = {isa = XCConfigurationList; buildConfigurations = (B1000000000000000000061); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = B1000000000000000000040;
+}

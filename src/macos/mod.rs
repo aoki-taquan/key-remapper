@@ -1,0 +1,346 @@
+#![allow(non_upper_case_globals)]
+
+pub mod codesign;
+pub mod devices;
+pub mod ffi;
+pub mod hid;
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
+
+use core_foundation::base::TCFType;
+use core_foundation::boolean::CFBoolean;
+use core_foundation::date::CFAbsoluteTimeGetCurrent;
+use core_foundation::dictionary::CFDictionary;
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+use core_foundation::string::CFString;
+use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortRef};
+use core_foundation_sys::runloop::{
+    CFRunLoopAddSource, CFRunLoopAddTimer, CFRunLoopRef, CFRunLoopSourceRef, CFRunLoopTimerContext,
+    CFRunLoopTimerCreate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
+};
+
+use ffi::*;
+
+/// 自分が生成したイベントの印 (kCGEventSourceUserData)
+pub const MAGIC: i64 = 0x6b72_6d70; // "krmp"
+
+// ---- 権限 --------------------------------------------------------------------
+
+pub struct Permissions {
+    pub accessibility: bool,
+    pub input_monitoring: bool,
+}
+
+/// `prompt` なら未許可の権限についてシステムのダイアログを出す (一覧への登録も兼ねる)。
+pub fn check_permissions(prompt: bool, need_accessibility: bool) -> Permissions {
+    unsafe {
+        let accessibility = if need_accessibility {
+            let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+            let opts = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::from(prompt))]);
+            AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef())
+        } else {
+            true
+        };
+        let mut input_monitoring = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted;
+        if !input_monitoring && prompt {
+            input_monitoring = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
+        }
+        Permissions {
+            accessibility,
+            input_monitoring,
+        }
+    }
+}
+
+// ---- 画面の前にいるユーザー -------------------------------------------------------------
+
+#[link(name = "SystemConfiguration", kind = "framework")]
+unsafe extern "C" {
+    fn SCDynamicStoreCopyConsoleUser(
+        store: *const c_void,
+        uid: *mut libc::uid_t,
+        gid: *mut libc::gid_t,
+    ) -> core_foundation_sys::string::CFStringRef;
+}
+
+/// 画面 (コンソール) を使っているユーザーの uid。ログイン画面なら None
+pub fn console_uid() -> Option<u32> {
+    unsafe {
+        let mut uid: libc::uid_t = 0;
+        let mut gid: libc::gid_t = 0;
+        let name = SCDynamicStoreCopyConsoleUser(std::ptr::null(), &mut uid, &mut gid);
+        if name.is_null() {
+            return None;
+        }
+        let n = CFString::wrap_under_create_rule(name).to_string();
+        (n != "loginwindow" && uid != 0).then_some(uid)
+    }
+}
+
+// ---- 最前面アプリと入力ソース ---------------------------------------------------------
+
+pub fn frontmost_bundle_id() -> Option<String> {
+    use objc2_app_kit::NSWorkspace;
+    objc2::rc::autoreleasepool(|_| {
+        let ws = NSWorkspace::sharedWorkspace();
+        let app = ws.frontmostApplication()?;
+        app.bundleIdentifier().map(|s| s.to_string())
+    })
+}
+
+pub fn input_source_id() -> Option<String> {
+    unsafe {
+        let src = TISCopyCurrentKeyboardInputSource();
+        if src.is_null() {
+            return None;
+        }
+        let id = TISGetInputSourceProperty(src, kTISPropertyInputSourceID);
+        let out = if id.is_null() {
+            None
+        } else {
+            Some(CFString::wrap_under_get_rule(id as _).to_string())
+        };
+        core_foundation_sys::base::CFRelease(src as _);
+        out
+    }
+}
+
+// ---- イベントタップ ------------------------------------------------------------
+
+/// true を返すと元のイベントを通す。false なら捨てる。イベントはその場で書き換えてもよい。
+type TapHandler = Box<dyn FnMut(CGEventType, CGEventRef) -> bool>;
+
+thread_local! {
+    static TAP_HANDLER: RefCell<Option<TapHandler>> = const { RefCell::new(None) };
+    static TAP_PORT: RefCell<Option<CFMachPortRef>> = const { RefCell::new(None) };
+}
+
+extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: CGEventType, ev: CGEventRef, _: *mut c_void) -> CGEventRef {
+    if ty == kCGEventTapDisabledByTimeout || ty == kCGEventTapDisabledByUserInput {
+        crate::log!("event tap が無効化されたため再有効化します (type={ty:#x})");
+        TAP_PORT.with(|p| {
+            if let Some(port) = *p.borrow() {
+                unsafe { CGEventTapEnable(port, true) };
+            }
+        });
+        return ev;
+    }
+    if unsafe { CGEventGetIntegerValueField(ev, kCGEventSourceUserData) } == MAGIC {
+        return ev;
+    }
+    let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        TAP_HANDLER.with(|h| h.borrow_mut().as_mut().map(|f| f(ty, ev)).unwrap_or(true))
+    }));
+    match pass {
+        Ok(true) => ev,
+        Ok(false) => std::ptr::null_mut(),
+        Err(_) => {
+            crate::log!("tap handler panicked; passing event through");
+            ev
+        }
+    }
+}
+
+pub const TAP_KEYS: CGEventMask = mask(kCGEventKeyDown) | mask(kCGEventKeyUp) | mask(kCGEventFlagsChanged);
+pub const TAP_MOUSE: CGEventMask = mask(kCGEventLeftMouseDown)
+    | mask(kCGEventLeftMouseUp)
+    | mask(kCGEventRightMouseDown)
+    | mask(kCGEventRightMouseUp)
+    | mask(kCGEventOtherMouseDown)
+    | mask(kCGEventOtherMouseUp)
+    | mask(kCGEventLeftMouseDragged)
+    | mask(kCGEventRightMouseDragged)
+    | mask(kCGEventOtherMouseDragged);
+
+/// 現在のスレッドの run loop にイベントタップを追加する。権限が無ければ false。
+pub fn install_tap(
+    listen_only: bool,
+    m: CGEventMask,
+    handler: impl FnMut(CGEventType, CGEventRef) -> bool + 'static,
+) -> bool {
+    let opt = if listen_only {
+        kCGEventTapOptionListenOnly
+    } else {
+        kCGEventTapOptionDefault
+    };
+    unsafe {
+        let port = CGEventTapCreate(
+            kCGSessionEventTap,
+            kCGHeadInsertEventTap,
+            opt,
+            m,
+            tap_callback,
+            std::ptr::null_mut(),
+        );
+        if port.is_null() {
+            return false;
+        }
+        TAP_HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
+        TAP_PORT.with(|p| *p.borrow_mut() = Some(port));
+        let src = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+        CFRunLoopAddSource(
+            CFRunLoop::get_current().as_concrete_TypeRef(),
+            src,
+            kCFRunLoopCommonModes,
+        );
+        CGEventTapEnable(port, true);
+    }
+    true
+}
+
+// ---- タイマー ------------------------------------------------------------------
+
+type TimerFn = Box<dyn FnMut()>;
+
+/// C から呼ばれる関数の中で panic しても、プロセスごと落ちないようにする
+pub fn guard(name: &str, f: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
+        crate::log!("{name} で panic が起きました (続行します)");
+    }
+}
+
+extern "C" fn timer_fire(_t: CFRunLoopTimerRef, info: *mut c_void) {
+    guard("timer", || {
+        let f = unsafe { &mut *(info as *mut TimerFn) };
+        f();
+    });
+}
+
+fn make_timer(first_secs: f64, interval_secs: f64, f: impl FnMut() + 'static) -> CFRunLoopTimerRef {
+    let info: *mut TimerFn = Box::into_raw(Box::new(Box::new(f)));
+    let mut ctx = CFRunLoopTimerContext {
+        version: 0,
+        info: info as _,
+        retain: None,
+        release: None,
+        copyDescription: None,
+    };
+    unsafe {
+        let t = CFRunLoopTimerCreate(
+            std::ptr::null(),
+            CFAbsoluteTimeGetCurrent() + first_secs,
+            interval_secs,
+            0,
+            0,
+            timer_fire,
+            &mut ctx,
+        );
+        CFRunLoopAddTimer(CFRunLoop::get_current().as_concrete_TypeRef(), t, kCFRunLoopCommonModes);
+        t
+    }
+}
+
+/// 一定間隔で呼ばれるタイマー
+pub fn add_timer(interval_secs: f64, f: impl FnMut() + 'static) {
+    make_timer(interval_secs, interval_secs, f);
+}
+
+/// 任意の時刻に発火させ直せるタイマー (エンジンの deadline 用)
+pub struct OneShotTimer(CFRunLoopTimerRef);
+
+impl OneShotTimer {
+    pub fn new(f: impl FnMut() + 'static) -> Self {
+        // 実質無限の間隔で作って、fire 時刻だけ動かす
+        OneShotTimer(make_timer(1e9, 1e9, f))
+    }
+
+    pub fn fire_in(&self, secs: f64) {
+        unsafe { CFRunLoopTimerSetNextFireDate(self.0, CFAbsoluteTimeGetCurrent() + secs.max(0.0)) };
+    }
+
+    pub fn cancel(&self) {
+        unsafe { CFRunLoopTimerSetNextFireDate(self.0, CFAbsoluteTimeGetCurrent() + 1e9) };
+    }
+}
+
+// ---- 他スレッド → メインスレッドのキュー ---------------------------------------------------
+
+struct QueueInner<T> {
+    items: Mutex<VecDeque<T>>,
+    source: CFRunLoopSourceRef,
+    runloop: CFRunLoopRef,
+}
+
+unsafe impl<T: Send> Send for QueueInner<T> {}
+unsafe impl<T: Send> Sync for QueueInner<T> {}
+
+pub struct MainSender<T>(Arc<QueueInner<T>>);
+
+impl<T> Clone for MainSender<T> {
+    fn clone(&self) -> Self {
+        MainSender(self.0.clone())
+    }
+}
+
+impl<T: Send> MainSender<T> {
+    pub fn send(&self, item: T) {
+        self.0.items.lock().unwrap().push_back(item);
+        unsafe {
+            CFRunLoopSourceSignal(self.0.source);
+            CFRunLoopWakeUp(self.0.runloop);
+        }
+    }
+}
+
+struct PerformCtx<T> {
+    inner: std::sync::Weak<QueueInner<T>>,
+    handler: Box<dyn FnMut(T)>,
+}
+
+extern "C" fn queue_perform<T>(info: *const c_void) {
+    guard("queue", || {
+        let ctx = unsafe { &mut *(info as *mut PerformCtx<T>) };
+        let Some(inner) = ctx.inner.upgrade() else { return };
+        loop {
+            let item = match inner.items.lock() {
+                Ok(mut q) => q.pop_front(),
+                Err(p) => p.into_inner().pop_front(),
+            };
+            match item {
+                Some(i) => (ctx.handler)(i),
+                None => break,
+            }
+        }
+    });
+}
+
+/// 現在のスレッドの run loop で `handler` を呼ぶキューを作る。
+pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSender<T> {
+    unsafe {
+        let runloop = CFRunLoop::get_current();
+        let ctx: *mut PerformCtx<T> = Box::into_raw(Box::new(PerformCtx {
+            inner: std::sync::Weak::new(),
+            handler: Box::new(handler),
+        }));
+        let mut sctx = CFRunLoopSourceContext {
+            version: 0,
+            info: ctx as _,
+            retain: None,
+            release: None,
+            copy_description: None,
+            equal: None,
+            hash: None,
+            schedule: None,
+            cancel: None,
+            perform: Some(queue_perform::<T>),
+        };
+        let source = CFRunLoopSourceCreate(std::ptr::null(), 0, &mut sctx);
+        CFRunLoopAddSource(runloop.as_concrete_TypeRef(), source, kCFRunLoopCommonModes);
+        let inner = Arc::new(QueueInner {
+            items: Mutex::new(VecDeque::new()),
+            source,
+            runloop: runloop.as_concrete_TypeRef(),
+        });
+        (*ctx).inner = Arc::downgrade(&inner);
+        // run loop が生きている限りキューも生かす
+        std::mem::forget(inner.clone());
+        MainSender(inner)
+    }
+}
+
+pub fn run() {
+    CFRunLoop::run_current();
+}

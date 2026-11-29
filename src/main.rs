@@ -1,0 +1,364 @@
+#![allow(non_upper_case_globals)]
+
+mod agent;
+mod config;
+mod daemon;
+mod engine;
+mod import;
+mod install;
+mod ipc;
+mod keys;
+mod macos;
+mod output;
+mod runtime;
+mod standalone;
+
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+
+#[macro_export]
+macro_rules! log {
+    ($($t:tt)*) => {{
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        // stderr に書けなくても (ディスクがいっぱいなど) panic しない
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "[{}] {}", $crate::fmt_time(now), format!($($t)*));
+    }};
+}
+
+pub fn fmt_time(epoch: u64) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let t = epoch as libc::time_t;
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
+pub fn verbose() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("KEY_REMAPPER_LOG").is_ok_and(|v| v == "debug"))
+}
+
+const USAGE: &str = "\
+key-remapper — macOS 用のキーリマッパー (設定は TOML、GUI なし)
+
+設定:
+  check     [--config PATH]        設定を検証して内容を表示
+  devices   [--config PATH]        接続中のデバイスと、適用される設定を表示
+  monitor                          押したキーの名前を表示 (設定を書くとき用)
+  keys                             使えるキー名の一覧
+  import-karabiner [PATH] [--profile NAME]
+                                   karabiner.json を変換して標準出力へ
+
+動作中のものを操作:
+  status                           状態 (レイヤー・変数・デバイス) を表示
+  reload                           設定を再読み込み (保存すれば自動でも読み込む)
+  pause / resume                   一時停止 / 再開
+
+インストール:
+  sudo key-remapper install [--config PATH]
+                                   daemon (root) + agent を launchd に登録して起動
+  key-remapper install --standalone [--config PATH]
+                                   ドライバなしの standalone を登録して起動
+  install [--standalone] --print   plist を表示するだけ (dotfiles で管理したい場合)
+  uninstall / restart
+
+常駐プロセス (通常は launchd から起動):
+  daemon [--config PATH] [--allow-uid UID]
+                                   物理キーボードを占有し、仮想キーボードに出力 (root)
+  agent                            最前面アプリ・入力ソースを daemon に送り、シェル実行などを行う
+  standalone [--config PATH]       ドライバなし (イベントタップ) で動かす
+
+設定ファイル: $KEY_REMAPPER_CONFIG か $XDG_CONFIG_HOME/key-remapper/config.toml
+             (既定 ~/.config/key-remapper/config.toml)。保存すると自動で再読み込み。
+KEY_REMAPPER_LOG=debug で全イベントをログに出す。
+";
+
+struct Args {
+    rest: Vec<String>,
+}
+
+impl Args {
+    fn take_value(&mut self, names: &[&str]) -> Result<Option<String>> {
+        if let Some(i) = self.rest.iter().position(|a| names.contains(&a.as_str())) {
+            if i + 1 >= self.rest.len() {
+                bail!("{} に値を指定してください", names[0]);
+            }
+            let v = self.rest.remove(i + 1);
+            self.rest.remove(i);
+            return Ok(Some(v));
+        }
+        Ok(None)
+    }
+
+    fn take_all(&mut self, name: &str) -> Result<Vec<String>> {
+        let mut v = Vec::new();
+        while let Some(x) = self.take_value(&[name])? {
+            v.push(x);
+        }
+        Ok(v)
+    }
+
+    fn take_flag(&mut self, name: &str) -> bool {
+        if let Some(i) = self.rest.iter().position(|a| a == name) {
+            self.rest.remove(i);
+            return true;
+        }
+        false
+    }
+
+    fn config(&mut self) -> Result<Option<PathBuf>> {
+        Ok(self.take_value(&["--config", "-c"])?.map(|p| {
+            let p = PathBuf::from(p);
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().unwrap_or_default().join(p)
+            }
+        }))
+    }
+}
+
+fn main() {
+    if let Err(e) = real_main() {
+        eprintln!("error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn real_main() -> Result<()> {
+    let mut args = Args {
+        rest: std::env::args().skip(1).collect(),
+    };
+    let cmd = if args.rest.is_empty() {
+        "help".to_string()
+    } else {
+        args.rest.remove(0)
+    };
+    let explicit = args.config()?;
+    let cfg_path = explicit.clone().unwrap_or_else(config::default_path);
+    match cmd.as_str() {
+        "daemon" => {
+            let uids = args
+                .take_all("--allow-uid")?
+                .into_iter()
+                .filter_map(|u| u.parse().ok())
+                .collect();
+            daemon::run(cfg_path, uids)?;
+        }
+        "agent" => agent::run(),
+        "standalone" | "run" => standalone::run(cfg_path)?,
+        "check" => {
+            let c = config::load(&cfg_path)?;
+            println!("OK: {}\n", cfg_path.display());
+            print!("{}", c.summary());
+        }
+        "devices" => cmd_devices(&cfg_path),
+        "monitor" => cmd_monitor(),
+        "keys" => {
+            for k in keys::KEYS {
+                let alias = if k.aliases.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ({})", k.aliases.join(", "))
+                };
+                println!("{:<32} {:#06x}:{:#06x}{alias}", k.name, k.usage.page, k.usage.id);
+            }
+            println!("\n修飾キーの略記: cmd ctrl opt(alt) shift fn  (right_cmd などで右側を指定)");
+        }
+        "import-karabiner" => {
+            let profile = args.take_value(&["--profile"])?;
+            let path = args
+                .rest
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config::home_dir().join(".config/karabiner/karabiner.json"));
+            print!("{}", import::import(&path, profile.as_deref())?);
+        }
+        "status" => {
+            let reply = ipc::request(&ipc::Msg::Status)?;
+            match reply {
+                ipc::Msg::StatusReply { status } => print_status(&status),
+                other => println!("{other:?}"),
+            }
+        }
+        "reload" | "pause" | "resume" => {
+            let msg = match cmd.as_str() {
+                "reload" => ipc::Msg::Reload,
+                "pause" => ipc::Msg::Pause,
+                _ => ipc::Msg::Resume,
+            };
+            match ipc::request(&msg)? {
+                ipc::Msg::Ok { message } => println!("{message}"),
+                ipc::Msg::Error { message } => bail!("{message}"),
+                other => println!("{other:?}"),
+            }
+        }
+        "install" => {
+            let standalone = args.take_flag("--standalone");
+            if args.take_flag("--print") {
+                install::print(standalone, explicit.as_deref())?;
+            } else {
+                install::install(standalone, explicit.as_deref())?;
+            }
+        }
+        "__user-file" => {
+            let (Some(op), Some(path)) = (args.rest.first(), args.rest.get(1)) else {
+                bail!("usage: __user-file OP PATH")
+            };
+            install::user_file(op, std::path::Path::new(path))?;
+        }
+        "__read-config" => {
+            let path = args.rest.first().map(PathBuf::from).unwrap_or(cfg_path);
+            print!("{}", config::read_config_text(&path)?);
+        }
+        "uninstall" => install::uninstall()?,
+        "restart" => install::restart()?,
+        "help" | "-h" | "--help" => print!("{USAGE}"),
+        "version" | "-V" | "--version" => println!("key-remapper {}", env!("CARGO_PKG_VERSION")),
+        other => bail!("不明なコマンド: {other}\n\n{USAGE}"),
+    }
+    Ok(())
+}
+
+fn print_status(s: &serde_json::Value) {
+    let g = |k: &str| s.get(k).cloned().unwrap_or_default();
+    println!("mode:    {}", g("mode").as_str().unwrap_or("?"));
+    println!(
+        "output:  {} (ready={})",
+        g("output").as_str().unwrap_or("?"),
+        g("ready")
+    );
+    println!("config:  {}", g("config").as_str().unwrap_or("?"));
+    let e = g("engine");
+    println!("paused:  {}", e.get("paused").cloned().unwrap_or_default());
+    println!("layers:  {}", e.get("layers").cloned().unwrap_or_default());
+    println!("vars:    {}", e.get("vars").cloned().unwrap_or_default());
+    println!("pressed: {}", e.get("pressed").cloned().unwrap_or_default());
+    println!("app:     {}", e.get("app").cloned().unwrap_or_default());
+    println!("input:   {}", e.get("input_source").cloned().unwrap_or_default());
+    if let Some(devs) = g("devices").as_array() {
+        println!("devices:");
+        for d in devs {
+            println!(
+                "  #{:<3} {:<8} opened={:<5} {}",
+                d.get("id").cloned().unwrap_or_default(),
+                d.get("grab").and_then(|v| v.as_str()).unwrap_or(""),
+                d.get("opened").cloned().unwrap_or_default(),
+                d.get("device").and_then(|v| v.as_str()).unwrap_or("")
+            );
+        }
+    }
+}
+
+fn cmd_devices(cfg_path: &std::path::Path) {
+    let cfg = config::load(cfg_path);
+    if let Err(e) = &cfg {
+        eprintln!("(設定を読めないので割り当ては表示しません: {e:#})\n");
+    }
+    let cfg = cfg.ok();
+    for d in macos::devices::list() {
+        let kind = match (d.is_keyboard, d.is_pointing) {
+            (true, true) => "keyboard+pointing",
+            (true, false) => "keyboard",
+            _ => "pointing",
+        };
+        println!(
+            "{:#06x}:{:#06x}  {:<44} [{kind}]",
+            d.vendor_id,
+            d.product_id,
+            if d.product.is_empty() { "(no name)" } else { &d.product }
+        );
+        if let Some(c) = &cfg {
+            let names: Vec<String> = c
+                .device_names(&d)
+                .into_iter()
+                .map(|i| c.devices[i].name.clone())
+                .collect();
+            println!(
+                "    扱い: {:?}{}",
+                c.grab(&d),
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    format!("  名前: {}", names.join(", "))
+                }
+            );
+            let mut m: Vec<_> = c.device_mapping(&d).into_iter().collect();
+            m.sort();
+            for (s, t) in m {
+                println!("      {} -> {}", s.name(), t.name());
+            }
+        }
+    }
+    println!("\n(扱い: Seize=占有して変換 / Observe=クリックだけ監視 / Ignore=触らない)");
+}
+
+fn cmd_monitor() {
+    use macos::ffi::*;
+    runtime::install_signals();
+    let perms = macos::check_permissions(true, false);
+    if !perms.input_monitoring {
+        eprintln!("入力監視 (Input Monitoring) の権限がありません (このターミナルアプリに許可してください)");
+    }
+    let ok = macos::install_tap(true, macos::TAP_KEYS | macos::TAP_MOUSE, |ty, ev| {
+        let (vk, flags, button) = unsafe {
+            (
+                CGEventGetIntegerValueField(ev, kCGKeyboardEventKeycode) as u16,
+                CGEventGetFlags(ev),
+                CGEventGetIntegerValueField(ev, kCGMouseEventButtonNumber),
+            )
+        };
+        let name = keys::by_vk(vk).map_or_else(|| format!("vk{vk}"), |u| u.name());
+        let line = match ty {
+            kCGEventKeyDown => Some(format!("key_down  {name:<24} vk={vk}")),
+            kCGEventKeyUp => Some(format!("key_up    {name:<24} vk={vk}")),
+            kCGEventFlagsChanged => Some(match keys::modifier_pressed(vk, flags) {
+                Some(true) => format!("key_down  {name:<24} vk={vk}"),
+                Some(false) => format!("key_up    {name:<24} vk={vk}"),
+                None => format!("toggle    {name:<24} vk={vk}"),
+            }),
+            kCGEventLeftMouseDown => Some("mouse     button1".into()),
+            kCGEventRightMouseDown => Some("mouse     button2".into()),
+            kCGEventOtherMouseDown => Some(format!("mouse     button{}", button + 1)),
+            _ => None,
+        };
+        if let Some(l) = line {
+            println!("{l}");
+        }
+        true
+    });
+    if ok {
+        println!("押したキーの名前を表示します (Ctrl+C で終了)。名前は設定ファイルにそのまま書けます。");
+        println!("※ daemon が動いている間は、変換後のキーが表示されます。");
+    } else {
+        eprintln!("event tap を作成できませんでした (権限を確認してください)");
+    }
+    let mut last: Option<(Option<String>, Option<String>)> = None;
+    macos::add_timer(0.3, move || {
+        if runtime::TERM.load(std::sync::atomic::Ordering::SeqCst) {
+            std::process::exit(0);
+        }
+        let now = (macos::frontmost_bundle_id(), macos::input_source_id());
+        if last.as_ref() != Some(&now) {
+            println!(
+                "app       {}   input_source {}",
+                now.0.as_deref().unwrap_or("-"),
+                now.1.as_deref().unwrap_or("-")
+            );
+            last = Some(now);
+        }
+    });
+    macos::run();
+}

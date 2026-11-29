@@ -1,0 +1,105 @@
+name: Release
+
+# v0.2.0 のようなタグを push すると、universal バイナリを作って GitHub Release に載せる。
+#
+# 署名 (任意): 次の secrets があればその証明書で署名する。無ければアドホック署名。
+#   MACOS_CERT_P12_BASE64  … 証明書と秘密鍵を書き出した .p12 を base64 にしたもの
+#   MACOS_CERT_PASSWORD    … .p12 のパスワード
+#   MACOS_SIGN_IDENTITY    … codesign に渡す名前 (例: "Apple Development: Your Name (XXXXXXXXXX)")
+# CoreHID の helper は、登録済みの Mac 向けの開発用プロファイルが必要なので CI では作らない
+# (各自 `make corehid TEAM=...` でビルドする)。
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$tag" != "$ver" ]; then
+            echo "tag v$tag と Cargo.toml の version $ver が一致しません" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: test
+        run: cargo test --locked
+
+      - name: build (universal)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create -output dist/key-remapper \
+            target/aarch64-apple-darwin/release/key-remapper \
+            target/x86_64-apple-darwin/release/key-remapper
+          lipo -info dist/key-remapper
+
+      - name: Import signing certificate
+        id: cert
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass="$(openssl rand -hex 16)"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: codesign
+        env:
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          SIGNED: ${{ steps.cert.outputs.signed }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            codesign --force --options runtime --timestamp --sign "$IDENTITY" \
+              --identifier com.a-taquan.key-remapper dist/key-remapper
+          else
+            codesign --force --options runtime --sign - --identifier com.a-taquan.key-remapper dist/key-remapper
+          fi
+          codesign --display --verbose=2 dist/key-remapper
+
+      - name: package
+        run: |
+          name="key-remapper-${GITHUB_REF_NAME}-macos-universal"
+          mkdir -p "pkg/$name"
+          cp dist/key-remapper README.md PRIVACY.md Makefile "pkg/$name/"
+          cp -R examples corehid "pkg/$name/"
+          tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/*.tar.gz dist/*.sha256 \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

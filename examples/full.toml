@@ -1,0 +1,217 @@
+# key-remapper 全機能の例
+# MacBook 内蔵キーボードに 40% 分割キーボードと同じ配列 (40per_keyboard.txt) を載せ、
+# その他の機能もひと通り使う。
+
+[settings]
+tapping_term_ms = 200        # tap/hold の判定時間
+quick_tap_ms = 150           # tap 直後にもう一度押して押し続けると tap 側のキーリピート
+combo_term_ms = 40           # 同時押しとみなす間隔
+tap_dance_term_ms = 200
+alone_timeout_ms = 1000      # これより長く押したら「単押し」ではない
+leader_timeout_ms = 1000
+caps_word_timeout_ms = 5000
+mouse_speed = 4.0            # マウスキーの初速 (px / 16ms)
+mouse_max_speed = 24.0
+mouse_accel_ms = 600         # 最高速に達するまでの時間
+scroll_interval_ms = 50
+emergency_exit = ["left_control", "spacebar", "escape"]  # 同時押しで即終了 (デバイスの占有を解放)
+backend = "auto"             # auto / vhid (Karabiner のドライバ) / corehid
+
+[devices.internal]
+product = "Apple Internal Keyboard"
+
+[devices.realforce]
+vendor_id = 0x0853
+product_id = 0x0146
+
+[devices.trackball]
+vendor_id = 0x047D
+product_id = 0x8018
+pointing = true
+
+[[device_map]]
+map = { caps_lock = "left_control" }
+
+[[mouse]]
+devices = ["trackball"]
+reverse_scroll = true
+speed = 1.2
+
+[app_groups]
+terminals = ['^com\.mitchellh\.ghostty$', '^com\.apple\.Terminal$']
+browsers = ['^com\.google\.Chrome$', '^company\.thebrowser\.Browser$']
+
+# ---------------------------------------------------------------------------
+# base: すべてのキーボード共通
+# ---------------------------------------------------------------------------
+
+[layers.base]
+left_command = { alone = "japanese_eisuu", hold = "left_command" }
+f19 = "leader"
+f18 = "caps_word"
+f17 = "sticky:shift"
+f16 = "toggle:mouse"
+escape = { tap_dance = ["escape", "cmd+q"] }
+button4 = "cmd+open_bracket"
+button5 = "cmd+close_bracket"
+
+# ---------------------------------------------------------------------------
+# 内蔵キーボードだけ 40% 配列 (device 条件で自動的に有効になるレイヤー)
+# ---------------------------------------------------------------------------
+
+[layers.mac40]
+when = { device = ["internal"] }
+spacebar = { tap = "spacebar", hold = "layer:l1" }
+semicolon = { tap = "return_or_enter", hold = "semicolon" }
+right_command = { alone = "japanese_kana", hold = "layer:l2" }
+
+[layers.l1]
+q = "grave_accent_and_tilde"
+w = "shift+grave_accent_and_tilde"
+e = "hyphen"
+r = "shift+hyphen"
+t = "equal_sign"
+y = "shift+equal_sign"
+u = "open_bracket"
+i = "close_bracket"
+o = "shift+open_bracket"
+p = "shift+close_bracket"
+a = "1"
+s = "2"
+d = "3"
+f = "4"
+g = "5"
+h = "6"
+j = "7"
+k = "8"
+l = "9"
+semicolon = "0"
+x = "backslash"
+c = "shift+backslash"
+v = "quote"
+b = "shift+quote"
+m = "shift+semicolon"
+comma = "shift+comma"
+period = "shift+period"
+slash = "shift+slash"
+
+[layers.l2]
+q = "escape"
+w = "cmd+shift+w"
+e = "cmd+shift+e"
+r = "cmd+shift+r"
+t = "cmd+shift+t"
+y = "home"
+u = "page_down"
+i = "page_up"
+o = "end"
+p = "delete_forward"
+a = "cmd+shift+a"
+s = "cmd+shift+s"
+d = "delete_or_backspace"
+f = "tab"
+g = "cmd+shift+g"
+h = "left_arrow"
+j = "down_arrow"
+k = "up_arrow"
+l = "right_arrow"
+semicolon = "cmd+shift+semicolon"
+z = "cmd+shift+z"
+x = "cmd+shift+x"
+c = "cmd+shift+c"
+v = "cmd+shift+v"
+b = "cmd+shift+b"
+n = "delete_or_backspace"
+m = "cmd+shift+m"
+comma = "cmd+shift+comma"
+period = "cmd+shift+period"
+slash = "cmd+shift+slash"
+# メディアキー
+f1 = "display_brightness_decrement"
+f2 = "display_brightness_increment"
+f7 = "scan_previous_track"
+f8 = "play_or_pause"
+f9 = "scan_next_track"
+f10 = "mute"
+f11 = "volume_decrement"
+f12 = "volume_increment"
+
+# ---------------------------------------------------------------------------
+# マウスキー (f16 で切り替え)。未定義のキーは無効にする
+# ---------------------------------------------------------------------------
+
+[layers.mouse]
+default = "none"
+f16 = "toggle:mouse"
+escape = "to:base"
+i = "mouse:up"
+k = "mouse:down"
+j = "mouse:left"
+l = "mouse:right"
+u = "scroll:up"
+o = "scroll:down"
+f = "button1"
+d = "button2"
+s = "button3"
+
+# ---------------------------------------------------------------------------
+# 条件付きレイヤー: 変数とアプリ
+# ---------------------------------------------------------------------------
+
+[layers.game]
+when = { var = { game = "1" } }
+left_command = "left_command"   # ゲーム中は単押しで英数にしない
+right_command = "right_command"
+
+[layers.terminal]
+when = { app = ["@terminals"] }
+f13 = "text:git status\n"
+
+# ---------------------------------------------------------------------------
+# ルール
+# ---------------------------------------------------------------------------
+
+[[rule]]
+description = "ブラウザで ctrl+tab / ctrl+shift+tab をタブ移動に"
+from = "ctrl+j"
+to = "ctrl+tab"
+when = { app = ["@browsers"] }
+
+[[rule]]
+description = "日本語入力中だけ ctrl+; を全角スペースなどに使う例"
+from = "ctrl+semicolon"
+to = "shift+spacebar"
+when = { input_source = ['Kotoeri|Japanese'] }
+
+[[rule]]
+from = "ctrl+opt+cmd+g"
+to = "var_toggle:game"
+
+[[rule]]
+from = "ctrl+opt+cmd+n"
+to = "notify:key-remapper は動いています"
+
+# ---------------------------------------------------------------------------
+# 同時押し
+# ---------------------------------------------------------------------------
+
+[[combo]]
+keys = ["j", "k"]
+to = "escape"
+when = { app = ["@terminals"] }
+
+[[combo]]
+keys = ["d", "f"]
+to = "layer:l2"
+when = { device = ["realforce"] }
+
+# ---------------------------------------------------------------------------
+# リーダーキー (f19 の後に続けて打つ)
+# ---------------------------------------------------------------------------
+
+[leader]
+"s" = "open:Slack"
+"c" = "open:Google Chrome"
+"g s" = "shell:open -a 'GitHub Desktop'"
+"r" = "reload"
+"d" = ["text:", "cmd+space"]

@@ -1,0 +1,23 @@
+[package]
+name = "key-remapper"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+core-foundation = "0.10.1"
+core-foundation-sys = "0.8.7"
+indexmap = { version = "2.14.2", features = ["serde"] }
+libc = "0.2.191"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = { version = "1.2.3", features = ["preserve_order"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
