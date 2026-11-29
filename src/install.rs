@@ -559,3 +559,86 @@ pub fn restart() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lint(body: &str) -> serde_json::Value {
+        use std::io::Write;
+        let mut c = Command::new("/usr/bin/plutil")
+            .args(["-convert", "json", "-o", "-", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+        let out = c.wait_with_output().unwrap();
+        assert!(out.status.success(), "plist として読めない:\n{body}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    #[test]
+    fn daemon_plist_is_valid_and_restricts_log() {
+        let args = vec![
+            "/bin/x".to_string(),
+            "daemon".into(),
+            "--config".into(),
+            "/tmp/a&b<c>.toml".into(),
+        ];
+        let v = lint(&plist(LABEL_DAEMON, &args, Path::new("/tmp/d&.log"), false));
+        assert_eq!(v["Label"], LABEL_DAEMON);
+        assert_eq!(v["ProgramArguments"][3], "/tmp/a&b<c>.toml");
+        assert_eq!(v["StandardErrorPath"], "/tmp/d&.log");
+        assert_eq!(v["RunAtLoad"], true);
+        // 緊急終了 (exit 0) では起動し直さない
+        assert_eq!(v["KeepAlive"]["SuccessfulExit"], false);
+        // daemon のログをほかのユーザーに読ませない (umask 027)
+        assert_eq!(v["Umask"], 23);
+    }
+
+    #[test]
+    fn agent_plist_keeps_alive_and_has_no_umask() {
+        let v = lint(&plist(
+            LABEL_AGENT,
+            &["/bin/x".into(), "agent".into()],
+            Path::new("/tmp/a.log"),
+            true,
+        ));
+        assert_eq!(v["KeepAlive"], true);
+        assert!(v.get("Umask").is_none());
+        assert_eq!(v["ProcessType"], "Interactive");
+    }
+
+    #[test]
+    fn plan_points_daemon_at_root_owned_copy() {
+        if unsafe { libc::geteuid() } == 0 || std::env::var_os("SUDO_UID").is_some() {
+            return; // テストはふつうのユーザーで動かす前提
+        }
+        let cfg = Path::new("/tmp/krm-test.toml");
+        let (p, user) = plan(false, Some(cfg)).unwrap();
+        let user = user.unwrap();
+        assert_eq!(p.files.len(), 2);
+        let (dpath, dbody) = &p.files[0];
+        assert_eq!(dpath, &daemon_plist_path());
+        let d = lint(dbody);
+        assert_eq!(d["ProgramArguments"][0], system_bin().display().to_string());
+        assert_eq!(d["ProgramArguments"][3], cfg.display().to_string());
+        assert_eq!(d["ProgramArguments"][5], user.uid.to_string());
+        let (apath, abody) = &p.files[1];
+        assert!(apath.starts_with(&user.home));
+        assert_eq!(lint(abody)["ProgramArguments"][1], "agent");
+
+        let (p, _) = plan(true, Some(cfg)).unwrap();
+        assert_eq!(p.files.len(), 1);
+        let s = lint(&p.files[0].1);
+        assert_eq!(s["Label"], LABEL_STANDALONE);
+        assert_eq!(s["ProgramArguments"][1], "standalone");
+    }
+
+    #[test]
+    fn sign_is_refused_for_standalone() {
+        let err = install(true, None, Some(SignOpts::default())).unwrap_err();
+        assert!(format!("{err}").contains("--sign"));
+    }
+}

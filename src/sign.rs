@@ -292,6 +292,12 @@ fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Re
     if !ok {
         return Err("プロファイルとして読めません".into());
     }
+    check_profile(path, &decoded, team, device, &now_iso())
+}
+
+/// 復号したプロファイル (plist) が、この用途に使えるか確かめる
+fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, now: &str) -> Result<Profile, String> {
+    let decoded = decoded.to_path_buf();
     let json = |k: &str| extract(&decoded, k, "json").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let name = extract(&decoded, "Name", "raw").unwrap_or_default();
     let platforms = json("Platform").unwrap_or_default();
@@ -314,7 +320,7 @@ fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Re
         return Err(format!("{ENT_HID} が含まれていません"));
     }
     let expires = extract(&decoded, "ExpirationDate", "raw").unwrap_or_default();
-    if expires.as_str() <= now_iso().as_str() {
+    if expires.as_str() <= now {
         return Err(format!("期限切れです ({expires})"));
     }
     let all = extract(&decoded, "ProvisionsAllDevices", "raw").is_some_and(|v| v == "true");
@@ -519,5 +525,218 @@ mod tests {
         assert_eq!(s.len(), 20);
         assert!(s.ends_with('Z') && s.as_bytes()[10] == b'T');
         assert!(s.as_str() > "2024-01-01T00:00:00Z" && s.as_str() < "2100-01-01T00:00:00Z");
+    }
+
+    fn profile_xml(app_id: &str, hid: bool, platform: &str, expires: &str, devices: Option<&[&str]>) -> String {
+        let hid = if hid {
+            format!("<key>{ENT_HID}</key><true/>")
+        } else {
+            String::new()
+        };
+        let devs = match devices {
+            Some(d) => format!(
+                "<key>ProvisionedDevices</key><array>{}</array>",
+                d.iter().map(|x| format!("<string>{x}</string>")).collect::<String>()
+            ),
+            None => "<key>ProvisionsAllDevices</key><true/>".into(),
+        };
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Name</key><string>test profile</string>
+<key>Platform</key><array><string>{platform}</string></array>
+<key>ExpirationDate</key><date>{expires}</date>
+<key>Entitlements</key><dict>
+  <key>com.apple.application-identifier</key><string>{app_id}</string>
+  <key>com.apple.developer.team-identifier</key><string>TEAM123456</string>
+  {hid}
+</dict>
+{devs}
+</dict></plist>"#
+        )
+    }
+
+    fn check(xml: &str, device: Option<&str>) -> Result<Profile, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "krm-prof-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.plist");
+        std::fs::write(&f, xml).unwrap();
+        let r = check_profile(
+            Path::new("x.provisionprofile"),
+            &f,
+            "TEAM123456",
+            device,
+            "2026-06-01T00:00:00Z",
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        r
+    }
+
+    const APP: &str = "TEAM123456.com.a-taquan.key-remapper";
+    const MAC: &str = "00008122-000000000000001C";
+
+    #[test]
+    fn accepts_matching_profile_and_builds_entitlements() {
+        let p = check(
+            &profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
+            Some(MAC),
+        )
+        .unwrap();
+        assert_eq!(p.name, "test profile");
+        assert_eq!(p.expires, "2027-01-01T00:00:00Z");
+        let ent = entitlements_plist(&p, "TEAM123456");
+        assert!(ent.contains(APP) && ent.contains(ENT_HID));
+        // 出力した entitlements が正しい plist であること
+        let lint = std::process::Command::new("/usr/bin/plutil")
+            .args(["-lint", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(ent.as_bytes())?;
+                c.wait()
+            })
+            .unwrap();
+        assert!(lint.success());
+        // 全デバイス向け (Developer ID など) は、この Mac の ID が分からなくても使える
+        assert!(check(&profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", None), None).is_ok());
+    }
+
+    #[test]
+    fn rejects_unusable_profiles_with_reason() {
+        let cases = [
+            (
+                profile_xml(APP, true, "iOS", "2027-01-01T00:00:00Z", Some(&[MAC])),
+                "macOS 用ではありません",
+            ),
+            (
+                profile_xml(
+                    "TEAM123456.com.example.other",
+                    true,
+                    "OSX",
+                    "2027-01-01T00:00:00Z",
+                    Some(&[MAC]),
+                ),
+                "App ID が",
+            ),
+            (
+                profile_xml("TEAM123456.*", true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
+                "App ID が",
+            ),
+            (
+                profile_xml(APP, false, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
+                "含まれていません",
+            ),
+            (
+                profile_xml(APP, true, "OSX", "2026-01-01T00:00:00Z", Some(&[MAC])),
+                "期限切れ",
+            ),
+            (
+                profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&["00008122-OTHER"])),
+                "この Mac",
+            ),
+        ];
+        for (xml, want) in cases {
+            let err = check(&xml, Some(MAC)).unwrap_err();
+            assert!(err.contains(want), "{err:?} に {want:?} が含まれていない");
+        }
+        // この Mac の ID が分からないときは、デバイス指定のプロファイルを使わない
+        assert!(
+            check(
+                &profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
+                None
+            )
+            .is_err()
+        );
+    }
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let app = dir.join(name);
+        let exe = app.join("Contents/MacOS/key-remapper-vhid");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app
+    }
+
+    #[test]
+    fn probe_distinguishes_killed_helper() {
+        let dir = std::env::temp_dir().join(format!("krm-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // --probe に応える新しい helper / 親の確認で止まる古い helper は「起動できた」
+        assert!(
+            probe_helper(&script(
+                &dir,
+                "ok.app",
+                "[ \"$1\" = --probe ] && echo ok && exit 0; exit 2"
+            ))
+            .is_ok()
+        );
+        assert!(probe_helper(&script(&dir, "old.app", "exit 1")).is_ok());
+        // macOS に止められた (プロファイルが合わないと SIGKILL) / 想定外の終了は失敗
+        let killed = probe_helper(&script(&dir, "killed.app", "kill -9 $$")).unwrap_err();
+        assert!(format!("{killed:#}").contains("signal 9"));
+        assert!(probe_helper(&script(&dir, "bad.app", "exit 3")).is_err());
+        assert!(probe_helper(&dir.join("missing.app")).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn code_info_and_strict_verify_on_adhoc_binary() {
+        let dir = std::env::temp_dir().join(format!("krm-ci-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("bin");
+        std::fs::copy("/usr/bin/true", &bin).unwrap();
+        let st = Command::new("/usr/bin/codesign")
+            .args([
+                "--force",
+                "--options",
+                "runtime",
+                "--sign",
+                "-",
+                "--identifier",
+                IDENTIFIER,
+            ])
+            .arg(&bin)
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let info = code_info(&bin).unwrap();
+        assert_eq!(info.identifier.as_deref(), Some(IDENTIFIER));
+        assert!(info.runtime && info.adhoc);
+        assert_eq!(info.team, None);
+        // アドホック署名 (チームなし) は install --sign の結果としては認めない
+        assert!(!verify_strict(&bin));
+        // 署名のないファイル
+        std::fs::write(dir.join("plain"), b"x").unwrap();
+        assert!(code_info(&dir.join("plain")).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn finds_helper_next_to_binary_or_in_libexec() {
+        let dir = std::env::temp_dir().join(format!("krm-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin/key-remapper");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        assert_eq!(find_source_helper(&bin), None);
+        let nix = script(&dir.join("libexec/key-remapper"), HELPER_APP, "exit 0");
+        assert_eq!(
+            find_source_helper(&bin).map(|p| p.canonicalize().unwrap()),
+            Some(nix.canonicalize().unwrap())
+        );
+        // 隣にあればそちらを優先する
+        let side = script(&dir.join("bin"), HELPER_APP, "exit 0");
+        assert_eq!(find_source_helper(&bin), Some(side));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

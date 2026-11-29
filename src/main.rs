@@ -113,6 +113,27 @@ impl Args {
         Ok(v)
     }
 
+    /// 位置引数を最大 n 個まで取る (それ以外は残す)。`-` で始まるもの (知らないオプション) はエラー
+    fn positional(&mut self, n: usize) -> Result<Vec<String>> {
+        self.check_unknown()?;
+        if self.rest.len() > n {
+            bail!("余分な引数があります: {}", self.rest[n..].join(" "));
+        }
+        Ok(std::mem::take(&mut self.rest))
+    }
+
+    /// 残っている引数があればエラー (打ち間違えたオプションを黙って無視しない)
+    fn done(&mut self) -> Result<()> {
+        self.positional(0).map(|_| ())
+    }
+
+    fn check_unknown(&self) -> Result<()> {
+        if let Some(a) = self.rest.iter().find(|a| a.starts_with('-')) {
+            bail!("不明なオプション: {a} (`key-remapper help` で一覧)");
+        }
+        Ok(())
+    }
+
     fn take_flag(&mut self, name: &str) -> bool {
         if let Some(i) = self.rest.iter().position(|a| a == name) {
             self.rest.remove(i);
@@ -158,18 +179,33 @@ fn real_main() -> Result<()> {
                 .into_iter()
                 .filter_map(|u| u.parse().ok())
                 .collect();
+            args.done()?;
             daemon::run(cfg_path, uids)?;
         }
-        "agent" => agent::run(),
-        "standalone" | "run" => standalone::run(cfg_path)?,
+        "agent" => {
+            args.done()?;
+            agent::run()
+        }
+        "standalone" | "run" => {
+            args.done()?;
+            standalone::run(cfg_path)?
+        }
         "check" => {
+            args.done()?;
             let c = config::load(&cfg_path)?;
             println!("OK: {}\n", cfg_path.display());
             print!("{}", c.summary());
         }
-        "devices" => cmd_devices(&cfg_path),
-        "monitor" => cmd_monitor(),
+        "devices" => {
+            args.done()?;
+            cmd_devices(&cfg_path)
+        }
+        "monitor" => {
+            args.done()?;
+            cmd_monitor()
+        }
         "keys" => {
+            args.done()?;
             for k in keys::KEYS {
                 let alias = if k.aliases.is_empty() {
                     String::new()
@@ -183,13 +219,14 @@ fn real_main() -> Result<()> {
         "import-karabiner" => {
             let profile = args.take_value(&["--profile"])?;
             let path = args
-                .rest
+                .positional(1)?
                 .first()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| config::home_dir().join(".config/karabiner/karabiner.json"));
             print!("{}", import::import(&path, profile.as_deref())?);
         }
         "status" => {
+            args.done()?;
             let reply = ipc::request(&ipc::Msg::Status)?;
             match reply {
                 ipc::Msg::StatusReply { status } => print_status(&status),
@@ -202,6 +239,7 @@ fn real_main() -> Result<()> {
                 "pause" => ipc::Msg::Pause,
                 _ => ipc::Msg::Resume,
             };
+            args.done()?;
             match ipc::request(&msg)? {
                 ipc::Msg::Ok { message } => println!("{message}"),
                 ipc::Msg::Error { message } => bail!("{message}"),
@@ -210,12 +248,14 @@ fn real_main() -> Result<()> {
         }
         "install" => {
             let standalone = args.take_flag("--standalone");
-            if args.take_flag("--print") {
+            let print = args.take_flag("--print");
+            let sign = args.take_flag("--sign");
+            let identity = args.take_value(&["--identity"])?;
+            let profile = args.take_value(&["--profile"])?.map(PathBuf::from);
+            args.done()?;
+            if print {
                 install::print(standalone, explicit.as_deref())?;
             } else {
-                let sign = args.take_flag("--sign");
-                let identity = args.take_value(&["--identity"])?;
-                let profile = args.take_value(&["--profile"])?.map(PathBuf::from);
                 let opts = (sign || identity.is_some() || profile.is_some())
                     .then_some(install::SignOpts { identity, profile });
                 install::install(standalone, explicit.as_deref(), opts)?;
@@ -225,7 +265,8 @@ fn real_main() -> Result<()> {
             let helper = args.take_value(&["--helper"])?.map(PathBuf::from);
             let identity = args.take_value(&["--identity"])?;
             let profile = args.take_value(&["--profile"])?.map(PathBuf::from);
-            let (Some(out), Some(bin)) = (args.rest.first(), args.rest.get(1)) else {
+            let pos = args.positional(2)?;
+            let (Some(out), Some(bin)) = (pos.first(), pos.get(1)) else {
                 bail!("usage: __sign OUT BIN [--helper APP] [--identity X] [--profile P]")
             };
             sign::sign_into(
@@ -246,8 +287,14 @@ fn real_main() -> Result<()> {
             let path = args.rest.first().map(PathBuf::from).unwrap_or(cfg_path);
             print!("{}", config::read_config_text(&path)?);
         }
-        "uninstall" => install::uninstall()?,
-        "restart" => install::restart()?,
+        "uninstall" => {
+            args.done()?;
+            install::uninstall()?
+        }
+        "restart" => {
+            args.done()?;
+            install::restart()?
+        }
         "help" | "-h" | "--help" => print!("{USAGE}"),
         "version" | "-V" | "--version" => println!("key-remapper {}", env!("CARGO_PKG_VERSION")),
         other => bail!("不明なコマンド: {other}\n\n{USAGE}"),
@@ -392,4 +439,56 @@ fn cmd_monitor() {
         }
     });
     macos::run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Args {
+        Args {
+            rest: a.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn options_are_taken_in_any_order() {
+        let mut a = args(&[
+            "--sign",
+            "--identity",
+            "Apple Development",
+            "--allow-uid",
+            "1",
+            "--allow-uid",
+            "2",
+        ]);
+        assert!(a.take_flag("--sign"));
+        assert!(!a.take_flag("--sign"));
+        assert_eq!(
+            a.take_value(&["--identity"]).unwrap().as_deref(),
+            Some("Apple Development")
+        );
+        assert_eq!(a.take_all("--allow-uid").unwrap(), vec!["1", "2"]);
+        assert!(a.done().is_ok());
+    }
+
+    #[test]
+    fn missing_value_and_leftovers_are_errors() {
+        assert!(args(&["--profile"]).take_value(&["--profile"]).is_err());
+        // 打ち間違えたオプションを黙って無視しない (署名しないまま入れてしまわないように)
+        let e = args(&["--sgin"]).done().unwrap_err();
+        assert!(format!("{e}").contains("--sgin"));
+        assert!(args(&["extra"]).done().is_err());
+        assert_eq!(args(&["a.json"]).positional(1).unwrap(), vec!["a.json"]);
+        assert!(args(&["a.json", "b.json"]).positional(1).is_err());
+        assert!(args(&["-x", "a.json"]).positional(2).is_err());
+    }
+
+    #[test]
+    fn relative_config_becomes_absolute() {
+        let mut a = args(&["-c", "x.toml"]);
+        let p = a.config().unwrap().unwrap();
+        assert!(p.is_absolute() && p.ends_with("x.toml"));
+        assert_eq!(args(&[]).config().unwrap(), None);
+    }
 }

@@ -33,6 +33,15 @@ fn set_user_present(rt: &mut Runtime, present: bool) {
     rt.engine.set_context(ctx);
 }
 
+/// 画面の前の状況から (インストールしたユーザーがいるか, 物理デバイスを占有してよいか) を決める。
+/// `console` は画面の前のユーザー (ログイン画面なら None)。ログイン画面では、出力が root だけで
+/// 完結しているとき (ユーザーのプロセスにキー入力を通さないとき) に限って占有する
+pub fn console_gate(allowed: &[u32], console: Option<u32>, root_only: bool) -> (bool, bool) {
+    let present = allowed.is_empty() || console.is_some_and(|u| allowed.contains(&u));
+    let ok = present || (console.is_none() && root_only);
+    (present, ok)
+}
+
 pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
     DevCtx {
         names: cfg.device_names(info),
@@ -242,9 +251,8 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         console_tick += 1;
         if console_tick % 4 == 1 {
             let console = macos::console_uid();
-            let now_present = allowed.is_empty() || console.is_some_and(|u| allowed.contains(&u));
             let root_only = runtime::with(|rt| rt.out.root_only()).unwrap_or(false);
-            let now_ok = now_present || (console.is_none() && root_only);
+            let (now_present, now_ok) = console_gate(&allowed, console, root_only);
             if now_present != present {
                 present = now_present;
                 runtime::with(|rt| set_user_present(rt, now_present));
@@ -382,5 +390,27 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
                 message: format!("unexpected: {other:?}"),
             },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::console_gate;
+
+    #[test]
+    fn console_gate_decides_who_gets_remapped() {
+        let me = [501];
+        // インストールしたユーザーが前にいる: 出力の種類によらず占有する
+        assert_eq!(console_gate(&me, Some(501), false), (true, true));
+        assert_eq!(console_gate(&me, Some(501), true), (true, true));
+        // ログイン画面: root だけで完結する出力なら占有する (ユーザーとしては扱わない)
+        assert_eq!(console_gate(&me, None, true), (false, true));
+        assert_eq!(console_gate(&me, None, false), (false, false));
+        // 別のユーザー: 出力の種類によらず占有しない
+        assert_eq!(console_gate(&me, Some(502), true), (false, false));
+        assert_eq!(console_gate(&me, Some(502), false), (false, false));
+        // --allow-uid なし (手で起動した場合): 常に占有する
+        assert_eq!(console_gate(&[], None, false), (true, true));
+        assert_eq!(console_gate(&[], Some(502), false), (true, true));
     }
 }

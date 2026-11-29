@@ -1,0 +1,178 @@
+//! ビルドしたバイナリを実際に動かして確かめる (root やデバイスを使わない範囲)。
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn bin() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_key-remapper"));
+    // 手元の設定や動いている daemon の影響を受けないように
+    c.env_remove("KEY_REMAPPER_CONFIG").env("XDG_CONFIG_HOME", tmp("xdg"));
+    c
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("krm-cli-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn run(args: &[&str]) -> Output {
+    bin().args(args).output().unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn version_and_help() {
+    let o = run(&["--version"]);
+    assert!(o.status.success());
+    assert_eq!(stdout(&o).trim(), format!("key-remapper {}", env!("CARGO_PKG_VERSION")));
+    let o = run(&["help"]);
+    assert!(o.status.success());
+    assert!(stdout(&o).contains("install") && stdout(&o).contains("--sign"));
+    // 引数なしはヘルプ
+    assert!(stdout(&run(&[])).contains("install"));
+}
+
+#[test]
+fn examples_pass_check() {
+    for f in ["examples/config.toml", "examples/full.toml"] {
+        let p = root().join(f);
+        let o = run(&["check", "--config", p.to_str().unwrap()]);
+        assert!(o.status.success(), "{f}: {}", stderr(&o));
+        assert!(stdout(&o).starts_with("OK: "));
+    }
+}
+
+#[test]
+fn check_rejects_broken_configs() {
+    let d = tmp("bad");
+    let p = d.join("bad.toml");
+    std::fs::write(&p, "[layers.base]\na = \"no_such_key\"\n").unwrap();
+    let o = run(&["check", "--config", p.to_str().unwrap()]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("no_such_key"), "{}", stderr(&o));
+
+    std::fs::write(&p, "[layers.base\n").unwrap();
+    assert!(!run(&["check", "--config", p.to_str().unwrap()]).status.success());
+
+    let o = run(&["check", "--config", d.join("missing.toml").to_str().unwrap()]);
+    assert!(!o.status.success());
+}
+
+#[test]
+fn check_uses_xdg_config_home() {
+    let x = tmp("xdg-ok");
+    std::fs::create_dir_all(x.join("key-remapper")).unwrap();
+    std::fs::write(x.join("key-remapper/config.toml"), "[layers.base]\na = \"b\"\n").unwrap();
+    let o = bin().arg("check").env("XDG_CONFIG_HOME", &x).output().unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains(x.join("key-remapper/config.toml").to_str().unwrap()));
+}
+
+#[test]
+fn keys_lists_karabiner_names() {
+    let o = run(&["keys"]);
+    assert!(o.status.success());
+    let out = stdout(&o);
+    for k in ["left_command", "japanese_eisuu", "play_or_pause", "button4"] {
+        assert!(out.contains(k), "{k} が一覧に無い");
+    }
+}
+
+#[test]
+fn unknown_command_and_options_are_rejected() {
+    let o = run(&["frobnicate"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("不明なコマンド"));
+    // 打ち間違えたオプションで、署名しないまま入れてしまわない
+    let o = run(&["install", "--sgin"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("--sgin"));
+    assert!(!run(&["status", "extra"]).status.success());
+}
+
+#[test]
+fn install_print_shows_valid_plists_without_touching_anything() {
+    if std::env::var_os("SUDO_UID").is_some() {
+        return;
+    }
+    let o = run(&["install", "--print", "--config", "/tmp/x.toml"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert!(out.contains("/Library/LaunchDaemons/com.a-taquan.key-remapper.plist"));
+    assert!(out.contains("<string>/Library/Application Support/key-remapper/key-remapper</string>"));
+    assert!(out.contains("<string>/tmp/x.toml</string>"));
+    let o = run(&["install", "--standalone", "--print"]);
+    assert!(stdout(&o).contains("com.a-taquan.key-remapper.standalone"));
+}
+
+#[test]
+fn install_needs_root_and_sign_needs_daemon() {
+    if unsafe_is_root() {
+        return;
+    }
+    let o = run(&["install"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("root"));
+    let o = run(&["install", "--standalone", "--sign"]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("--sign"));
+}
+
+#[test]
+fn import_karabiner_converts_and_validates() {
+    let d = tmp("import");
+    let src = d.join("karabiner.json");
+    std::fs::write(
+        &src,
+        r#"{"profiles":[{"name":"Default","selected":true,
+            "simple_modifications":[{"from":{"key_code":"caps_lock"},"to":[{"key_code":"left_control"}]}],
+            "complex_modifications":{"rules":[{"description":"cmd alone","manipulators":[{"type":"basic",
+              "from":{"key_code":"left_command","modifiers":{"optional":["any"]}},
+              "to":[{"key_code":"left_command"}],"to_if_alone":[{"key_code":"japanese_eisuu"}]}]}]}}]}"#,
+    )
+    .unwrap();
+    let o = run(&["import-karabiner", src.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let toml = stdout(&o);
+    assert!(toml.contains("caps_lock") && toml.contains("japanese_eisuu"), "{toml}");
+    // 変換結果がそのまま check を通ること
+    let out = d.join("config.toml");
+    std::fs::write(&out, &toml).unwrap();
+    let o = run(&["check", "--config", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}\n{toml}", stderr(&o));
+}
+
+#[test]
+fn read_config_refuses_non_regular_files() {
+    let d = tmp("rc");
+    // ディレクトリや FIFO は読まない (daemon がユーザー権限の子プロセスで読むときの防御)
+    assert!(!run(&["__read-config", d.to_str().unwrap()]).status.success());
+    let fifo = d.join("fifo");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+    let o = run(&["__read-config", fifo.to_str().unwrap()]);
+    assert!(!o.status.success());
+    let ok = d.join("ok.toml");
+    std::fs::write(&ok, "x = 1\n").unwrap();
+    assert_eq!(stdout(&run(&["__read-config", ok.to_str().unwrap()])), "x = 1\n");
+}
+
+fn unsafe_is_root() -> bool {
+    Command::new("/usr/bin/id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false)
+}
