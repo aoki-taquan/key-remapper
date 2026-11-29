@@ -190,7 +190,7 @@ store に固めたい場合は `.source = ./config.toml;` でもよい (世代�
 
 | package | 中身 |
 |---|---|
-| `default` / `key-remapper` | Release の配布物をそのまま包む (ビルドしない。CoreHID helper 入り) |
+| `default` / `key-remapper` | Release の配布物をそのまま包む (ビルドしない。CoreHID helper 入り)。`nix/release.json` の hash を埋めるまでは `default` は `key-remapper-src` |
 | `key-remapper-src` | ソースからビルド (Rust は Nix が用意する。helper なし = 仮想キーボードは Karabiner のドライバ) |
 
 

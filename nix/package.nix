@@ -14,7 +14,11 @@ stdenvNoCC.mkDerivation {
 
   src = fetchurl {
     url = "https://github.com/aoki-taquan/key-remapper/releases/download/v${release.version}/key-remapper-v${release.version}-macos-universal.tar.gz";
-    inherit (release) hash;
+    hash =
+      if release.hash != null then
+        release.hash
+      else
+        throw "key-remapper v${release.version} の Release はまだありません (nix/release.json の hash が未設定)。key-remapper-src を使ってください";
   };
 
   dontConfigure = true;
