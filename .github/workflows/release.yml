@@ -6,6 +6,8 @@ name: Release
 #   MACOS_CERT_P12_BASE64  … 証明書と秘密鍵を書き出した .p12 を base64 にしたもの
 #   MACOS_CERT_PASSWORD    … .p12 のパスワード
 #   MACOS_SIGN_IDENTITY    … codesign に渡す名前 (例: "Apple Development: Your Name (XXXXXXXXXX)")
+# secrets は environment "release" に置き、v* タグからの実行だけが読めるようにしてある。
+# 署名用の秘密を扱うので、使う action はタグではなくコミット SHA で固定する (タグの付け替えに備えて)。
 # CoreHID の helper は、登録済みの Mac 向けの開発用プロファイルが必要なので CI では作らない
 # (各自 `make corehid TEAM=...` でビルドする)。
 
@@ -22,8 +24,11 @@ env:
 jobs:
   release:
     runs-on: macos-15
+    environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check tag matches Cargo.toml version
         run: |
@@ -34,10 +39,10 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
 
       - name: test
         run: cargo test --locked
@@ -70,6 +75,7 @@ jobs:
           echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
+          echo "keychain=$kc" >> "$GITHUB_OUTPUT"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -86,6 +92,12 @@ jobs:
             codesign --force --options runtime --sign - --identifier com.a-taquan.key-remapper dist/key-remapper
           fi
           codesign --display --verbose=2 dist/key-remapper
+
+      - name: Remove signing keychain
+        if: always() && steps.cert.outputs.keychain != ''
+        env:
+          KC: ${{ steps.cert.outputs.keychain }}
+        run: security delete-keychain "$KC" || true
 
       - name: package
         run: |
