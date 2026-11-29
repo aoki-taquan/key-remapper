@@ -1,6 +1,8 @@
 [package]
 name = "key-remapper"
 version = "0.3.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aoki-taquan/key-remapper"
 edition = "2024"
 
 [dependencies]

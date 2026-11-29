@@ -34,6 +34,10 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "macOS 用のキーリマッパー (ソースからのビルド、CoreHID helper なし)";
     homepage = "https://github.com/aoki-taquan/key-remapper";
+    license = with lib.licenses; [
+      mit
+      asl20
+    ];
     platforms = lib.platforms.darwin;
     mainProgram = "key-remapper";
   };

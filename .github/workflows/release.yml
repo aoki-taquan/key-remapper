@@ -67,7 +67,7 @@ jobs:
           mkdir -p "$root/bin" "$root/libexec/key-remapper" "$root/share/key-remapper"
           cp dist/key-remapper "$root/bin/"
           ditto dist/key-remapper-vhid.app "$root/libexec/key-remapper/key-remapper-vhid.app"
-          cp -R examples docs README.md PRIVACY.md "$root/share/key-remapper/"
+          cp -R examples docs README.md PRIVACY.md LICENSE-MIT LICENSE-APACHE "$root/share/key-remapper/"
           "$root/bin/key-remapper" --version
           "$root/bin/key-remapper" check --config "$root/share/key-remapper/examples/full.toml" > /dev/null
           # macOS の tar は拡張属性を ._* として入れてしまうので外す

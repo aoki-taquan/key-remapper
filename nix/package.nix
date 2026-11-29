@@ -41,6 +41,10 @@ stdenvNoCC.mkDerivation {
   meta = {
     description = "macOS 用のキーリマッパー (Karabiner-Elements の代わり)";
     homepage = "https://github.com/aoki-taquan/key-remapper";
+    license = with lib.licenses; [
+      mit
+      asl20
+    ];
     platforms = lib.platforms.darwin;
     mainProgram = "key-remapper";
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

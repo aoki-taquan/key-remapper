@@ -97,3 +97,7 @@ sudo ./target/release/key-remapper install --sign
 
 CI (GitHub Actions) は fmt / clippy / test / helper のビルド / shellcheck を回す。
 `v*` のタグを push すると Release を作る (署名なし)。
+
+## ライセンス
+
+[MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のどちらか好きな方。
