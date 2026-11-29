@@ -95,7 +95,7 @@ impl Shared {
     }
 
     fn apply_status(&self, buf: &[u8]) {
-        for pair in buf.chunks_exact(2) {
+        for pair in buf.as_chunks::<2>().0 {
             let v = pair[1] != 0;
             match pair[0] {
                 RES_DRIVER_ACTIVATED => self.driver_activated.store(v, Ordering::SeqCst),
