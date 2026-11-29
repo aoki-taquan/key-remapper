@@ -247,6 +247,11 @@ impl Output for Vhid {
         self.shared.keyboard_ready.load(Ordering::SeqCst)
     }
 
+    /// Karabiner のドライバとのやり取りは root のソケットだけで完結する
+    fn root_only(&self) -> bool {
+        true
+    }
+
     fn key(&mut self, usage: Usage, down: bool) {
         self.reports.key(usage, down);
     }

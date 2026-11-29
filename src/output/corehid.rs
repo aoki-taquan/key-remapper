@@ -4,21 +4,26 @@
 //! (`corehid/` の Swift 製 `key-remapper-vhid.app`) が持つ。helper には
 //! `com.apple.developer.hid.virtual.device` を含むプロビジョニングプロファイルが必要。
 //!
-//! root の daemon からは仮想デバイスを作れないため、helper はユーザーのセッションで
-//! 動く agent が起動する。daemon と helper の間は agent が中継する:
+//! helper は daemon (root) が直接起動する。こうすると出力がユーザーのプロセスを通らないので、
+//! ログイン画面 (ログアウト後・ユーザー切り替え) でも変換が効く:
+//!
+//!   daemon (root) ──stdin/stdout── helper
+//!
+//! root から仮想デバイスを作れない環境では、ユーザーのセッションで動く agent が起動して中継する:
 //!
 //!   daemon (root) ──[RELAY_SOCKET]── agent (ユーザー) ──stdin/stdout── helper
 //!
 //! daemon → helper: [種別 u8][長さ u16 LE][レポート]
 //!   種別 0 = 初期化 (vendor id u32 LE, product id u32 LE)。agent が読んで helper を起動する
 //!   種別 1=キーボード 2=consumer 3=top case 4=apple vendor keyboard 5=ポインティング
+//!   種別 9 = 中継は不要 (daemon が直接 helper を動かしている)
 //! helper → daemon: 1 行ごとの状態 ("ready keyboard" / "ready pointing" / "error ...")
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,13 +33,6 @@ use crate::keys::Usage;
 
 pub const HELPER_NAME: &str = "key-remapper-vhid";
 pub const RELAY_SOCKET: &str = "/var/run/key-remapper-vhid.sock";
-
-/// 中継用ソケットのパス (テスト用に KEY_REMAPPER_RELAY_SOCKET で変えられる)
-pub fn relay_socket() -> PathBuf {
-    std::env::var_os("KEY_REMAPPER_RELAY_SOCKET")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(RELAY_SOCKET))
-}
 
 /// helper の場所: 実行ファイルと同じディレクトリの .app の中。
 /// キー入力がすべて流れる先なので、設定などから別の場所を指定させない
@@ -65,15 +63,92 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
 
 // ---- daemon 側 -----------------------------------------------------------------
 
+/// helper への書き込み先: daemon が直接起動した helper の stdin か、agent との中継ソケット
+enum Sink {
+    Direct(ChildStdin),
+    Relay(UnixStream),
+}
+
+impl Sink {
+    fn write_all(&mut self, b: &[u8]) -> std::io::Result<()> {
+        match self {
+            Sink::Direct(w) => w.write_all(b).and_then(|_| w.flush()),
+            Sink::Relay(s) => s.write_all(b),
+        }
+    }
+
+    /// 閉じる。直接起動した helper は stdin が閉じると終了する
+    fn close(self) {
+        if let Sink::Relay(s) = self {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
-    /// (世代, 接続)。古い接続の後始末が新しい接続を消さないよう世代で区別する
-    conn: Mutex<Option<(u64, UnixStream)>>,
+    /// (世代, 書き込み先)。古い接続の後始末が新しい接続を消さないよう世代で区別する
+    conn: Mutex<Option<(u64, Sink)>>,
     generation: AtomicU64,
     keyboard_ready: AtomicBool,
     pointing_ready: AtomicBool,
     resync: AtomicBool,
+    /// daemon (root) が直接起動した helper につながっている
+    direct: AtomicBool,
 }
+
+impl Shared {
+    /// 新しい書き込み先に切り替える (古い方は閉じる)。戻り値はその世代
+    fn attach(&self, sink: Sink, direct: bool) -> u64 {
+        let g_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let old = self.conn.lock().unwrap().replace((g_id, sink));
+        self.direct.store(direct, Ordering::SeqCst);
+        self.keyboard_ready.store(false, Ordering::SeqCst);
+        self.pointing_ready.store(false, Ordering::SeqCst);
+        if let Some((_, old)) = old {
+            old.close();
+        }
+        g_id
+    }
+
+    fn current(&self, g_id: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) == g_id
+    }
+
+    /// その世代がまだ使われていれば外す。外したら true
+    fn detach(&self, g_id: u64) -> bool {
+        let mut g = self.conn.lock().unwrap();
+        if g.as_ref().is_none_or(|(id, _)| *id != g_id) {
+            return false;
+        }
+        if let Some((_, s)) = g.take() {
+            s.close();
+        }
+        self.direct.store(false, Ordering::SeqCst);
+        self.keyboard_ready.store(false, Ordering::SeqCst);
+        self.pointing_ready.store(false, Ordering::SeqCst);
+        true
+    }
+
+    /// helper からの状態の 1 行
+    fn on_line(&self, line: &str) {
+        match line.trim() {
+            "ready keyboard" => {
+                self.keyboard_ready.store(true, Ordering::SeqCst);
+                self.resync.store(true, Ordering::SeqCst);
+                crate::log!("corehid: 仮想キーボードの準備ができました");
+            }
+            "ready pointing" => self.pointing_ready.store(true, Ordering::SeqCst),
+            other => {
+                let t: String = other.chars().filter(|c| !c.is_control()).take(200).collect();
+                crate::log!("corehid helper: {t}")
+            }
+        }
+    }
+}
+
+/// 種別 9: 「daemon が直接 helper を動かしているので中継は要らない」
+const KIND_NOT_NEEDED: u8 = 9;
 
 pub struct CoreHid {
     shared: Arc<Shared>,
@@ -81,12 +156,32 @@ pub struct CoreHid {
 }
 
 impl CoreHid {
+    /// helper を daemon (root) から直接起動する。起動できない環境なら agent からの中継を待つ。
+    /// 直接動いていれば、出力がユーザーのプロセスを通らないのでログイン画面でも使える
+    pub fn start(helper: PathBuf, vendor_id: u64, product_id: u64, allowed_uids: Vec<u32>) -> std::io::Result<Self> {
+        Self::start_at(Path::new(RELAY_SOCKET), helper, vendor_id, product_id, allowed_uids)
+    }
+
+    fn start_at(
+        sock: &Path,
+        helper: PathBuf,
+        vendor_id: u64,
+        product_id: u64,
+        allowed_uids: Vec<u32>,
+    ) -> std::io::Result<Self> {
+        let out = Self::listen(sock, vendor_id, product_id, allowed_uids)?;
+        let sh = out.shared.clone();
+        std::thread::Builder::new()
+            .name("corehid-direct".into())
+            .spawn(move || direct_forever(&sh, &helper, vendor_id as u32, product_id as u32))?;
+        Ok(out)
+    }
+
     /// agent からの接続を待ち受ける
-    pub fn listen(vendor_id: u64, product_id: u64, allowed_uids: Vec<u32>) -> std::io::Result<Self> {
-        let path = relay_socket();
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))?;
+    fn listen(path: &Path, vendor_id: u64, product_id: u64, allowed_uids: Vec<u32>) -> std::io::Result<Self> {
+        let _ = std::fs::remove_file(path);
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
         let shared = Arc::new(Shared::default());
         let sh = shared.clone();
         let reject_log = Arc::new(AtomicU64::new(0));
@@ -108,49 +203,32 @@ impl CoreHid {
                         });
                         continue;
                     }
-                    let Ok(reader) = stream.try_clone() else { continue };
                     let mut s = stream;
+                    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+                    if sh.direct.load(Ordering::SeqCst) {
+                        let _ = s.write_all(&frame(KIND_NOT_NEEDED, &[]));
+                        continue;
+                    }
+                    let Ok(reader) = s.try_clone() else { continue };
                     let mut init = Vec::with_capacity(8);
                     init.extend_from_slice(&(vendor_id as u32).to_le_bytes());
                     init.extend_from_slice(&(product_id as u32).to_le_bytes());
                     if s.write_all(&frame(0, &init)).is_err() {
                         continue;
                     }
-                    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
                     // 新しい helper が来たら古い方は捨てる
-                    let my_gen = sh.generation.fetch_add(1, Ordering::SeqCst) + 1;
-                    if let Some((_, old)) = sh.conn.lock().unwrap().replace((my_gen, s)) {
-                        let _ = old.shutdown(std::net::Shutdown::Both);
-                    }
-                    sh.keyboard_ready.store(false, Ordering::SeqCst);
-                    sh.pointing_ready.store(false, Ordering::SeqCst);
+                    let my_gen = sh.attach(Sink::Relay(s), false);
                     crate::log!("corehid: agent (helper) が接続しました");
                     let sh2 = sh.clone();
                     std::thread::spawn(move || {
-                        let current = |sh: &Shared| sh.generation.load(Ordering::SeqCst) == my_gen;
                         let mut reader = BufReader::new(reader);
                         while let Ok(Some(line)) = crate::ipc::read_line_limited(&mut reader, 1024) {
-                            if !current(&sh2) {
+                            if !sh2.current(my_gen) {
                                 break;
                             }
-                            match line.trim() {
-                                "ready keyboard" => {
-                                    sh2.keyboard_ready.store(true, Ordering::SeqCst);
-                                    sh2.resync.store(true, Ordering::SeqCst);
-                                    crate::log!("corehid: 仮想キーボードの準備ができました");
-                                }
-                                "ready pointing" => sh2.pointing_ready.store(true, Ordering::SeqCst),
-                                other => {
-                                    let t: String = other.chars().filter(|c| !c.is_control()).take(200).collect();
-                                    crate::log!("corehid helper: {t}")
-                                }
-                            }
+                            sh2.on_line(&line);
                         }
-                        let mut g = sh2.conn.lock().unwrap();
-                        if g.as_ref().is_some_and(|(g_id, _)| *g_id == my_gen) {
-                            *g = None;
-                            sh2.keyboard_ready.store(false, Ordering::SeqCst);
-                            sh2.pointing_ready.store(false, Ordering::SeqCst);
+                        if sh2.detach(my_gen) {
                             crate::log!("corehid: helper との接続が切れました");
                         }
                     });
@@ -167,18 +245,101 @@ impl CoreHid {
         if let Some((_, s)) = g.as_mut()
             && s.write_all(&frame(kind, data)).is_err()
         {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-            *g = None;
+            if let Some((_, s)) = g.take() {
+                s.close();
+            }
+            self.shared.direct.store(false, Ordering::SeqCst);
             self.shared.keyboard_ready.store(false, Ordering::SeqCst);
             self.shared.pointing_ready.store(false, Ordering::SeqCst);
         }
     }
 }
 
+/// daemon から helper を起動し続ける。続けて失敗したら (root から仮想デバイスを作れない環境)、
+/// agent 経由の中継に任せて、たまにだけやり直す
+fn direct_forever(sh: &Shared, helper: &Path, vid: u32, pid: u32) {
+    let mut fails = 0u32;
+    loop {
+        let started = std::time::Instant::now();
+        let ok = direct_once(sh, helper, vid, pid, fails < 3);
+        if ok {
+            fails = 0;
+            crate::log!("corehid: helper が終了しました。起動し直します");
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        fails += 1;
+        if fails == 3 {
+            crate::log!(
+                "corehid: root からは仮想デバイスを作れないようです。agent 経由で動かします (5 分ごとにやり直します)"
+            );
+        }
+        let wait: u64 = if fails >= 3 { 300 } else { 2 };
+        let elapsed = started.elapsed().as_secs();
+        std::thread::sleep(Duration::from_secs(wait.saturating_sub(elapsed).max(1)));
+    }
+}
+
+/// 1 回起動して終わるまで面倒を見る。仮想キーボードを作れたら true
+fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) -> bool {
+    let child = Command::new(helper)
+        .args(["--vendor-id", &vid.to_string(), "--product-id", &pid.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            if verbose {
+                crate::log!("corehid: helper を起動できません ({}): {e}", helper.display());
+            }
+            return false;
+        }
+    };
+    let mut stdin = child.stdin.take();
+    let stdout = child.stdout.take().unwrap();
+    let mut my_gen = None;
+    let mut reader = BufReader::new(stdout);
+    while let Ok(Some(line)) = crate::ipc::read_line_limited(&mut reader, 1024) {
+        if my_gen.is_none() {
+            if line.trim() == "ready keyboard" {
+                // 仮想キーボードができてから切り替える (できなければ agent 経由のまま)
+                let g_id = sh.attach(Sink::Direct(stdin.take().unwrap()), true);
+                crate::log!("corehid: daemon から helper を直接起動しました ({})", helper.display());
+                sh.on_line(&line);
+                my_gen = Some(g_id);
+            } else if verbose {
+                let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+                crate::log!("corehid helper (直接起動): {t}");
+            }
+            continue;
+        }
+        if !my_gen.is_some_and(|g| sh.current(g)) {
+            break;
+        }
+        sh.on_line(&line);
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Some(g) = my_gen
+        && sh.detach(g)
+    {
+        crate::log!("corehid: 直接起動した helper との接続が切れました");
+    }
+    my_gen.is_some()
+}
+
 impl Output for CoreHid {
     fn name(&self) -> String {
         format!(
-            "corehid (keyboard_ready={} pointing_ready={})",
+            "corehid (via={} keyboard_ready={} pointing_ready={})",
+            if self.shared.direct.load(Ordering::SeqCst) {
+                "daemon"
+            } else {
+                "agent"
+            },
             self.shared.keyboard_ready.load(Ordering::SeqCst),
             self.shared.pointing_ready.load(Ordering::SeqCst)
         )
@@ -186,6 +347,10 @@ impl Output for CoreHid {
 
     fn ready(&self) -> bool {
         self.shared.keyboard_ready.load(Ordering::SeqCst)
+    }
+
+    fn root_only(&self) -> bool {
+        self.shared.direct.load(Ordering::SeqCst)
     }
 
     fn key(&mut self, usage: Usage, down: bool) {
@@ -235,11 +400,22 @@ impl Output for CoreHid {
 /// helper は agent と同じディレクトリ (root 所有のインストール先) にあるものだけを起動する
 pub fn relay_forever(helper: Option<PathBuf>) -> ! {
     let mut warned = false;
+    let mut not_needed = false;
     let mut backoff = 1u64;
     loop {
         let started = std::time::Instant::now();
-        match relay_once(helper.as_deref()) {
-            Ok(()) => {
+        match relay_once(Path::new(RELAY_SOCKET), helper.as_deref()) {
+            Ok(false) => {
+                // daemon が直接動かしている。様子だけ見に行く
+                if !not_needed {
+                    crate::log!("corehid: daemon が helper を直接動かしているので中継は不要です");
+                    not_needed = true;
+                }
+                warned = false;
+                backoff = 10;
+            }
+            Ok(true) => {
+                not_needed = false;
                 // すぐに終わった (helper が仮想デバイスを作れなかったなど) なら間隔を空けていく
                 if started.elapsed() < Duration::from_secs(5) {
                     backoff = (backoff * 2).min(30);
@@ -255,6 +431,7 @@ pub fn relay_forever(helper: Option<PathBuf>) -> ! {
                     crate::log!("corehid: 中継を開始できません ({e})。daemon の起動を待ちます");
                     warned = true;
                 }
+                not_needed = false;
                 backoff = 1;
             }
         }
@@ -262,13 +439,17 @@ pub fn relay_forever(helper: Option<PathBuf>) -> ! {
     }
 }
 
-fn relay_once(helper: Option<&Path>) -> std::io::Result<()> {
-    let mut sock = UnixStream::connect(relay_socket())?;
+/// 中継して終わったら Ok(true)。daemon に「不要」と言われたら Ok(false)
+fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
+    let mut sock = UnixStream::connect(path)?;
     let mut head = [0u8; 3];
     sock.read_exact(&mut head)?;
     let len = u16::from_le_bytes([head[1], head[2]]) as usize;
     let mut init = vec![0u8; len];
     sock.read_exact(&mut init)?;
+    if head[0] == KIND_NOT_NEEDED {
+        return Ok(false);
+    }
     if head[0] != 0 || len < 8 {
         return Err(std::io::Error::other("初期化フレームが不正です"));
     }
@@ -322,12 +503,43 @@ fn relay_once(helper: Option<&Path>) -> std::io::Result<()> {
     let _ = child.kill();
     let _ = child.wait();
     let _ = up.join();
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake_helper(dir: &Path, got: &Path) -> PathBuf {
+        let helper = dir.join("fake-helper.sh");
+        std::fs::write(
+            &helper,
+            format!(
+                "#!/bin/sh\necho 'ready keyboard'\necho 'ready pointing'\ncat > '{}'\n",
+                got.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        helper
+    }
+
+    fn wait_ready(out: &CoreHid) {
+        for _ in 0..40 {
+            if out.ready() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// [種別 1][長さ 67][report id 1, modifiers=shift, ...] が届いているか
+    fn assert_shift_report(got: &Path) {
+        std::thread::sleep(Duration::from_millis(300));
+        let bytes = std::fs::read(got).unwrap_or_default();
+        assert!(bytes.len() >= 3 + 67, "got {} bytes", bytes.len());
+        assert_eq!(&bytes[..6], &[1, 67, 0, 1, 0x02, 0]);
+    }
 
     /// daemon 側 → agent の中継 → helper (偽物のシェルスクリプト) まで通す
     #[test]
@@ -336,28 +548,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("relay.sock");
         let got = dir.join("got.bin");
-        let helper = dir.join("fake-helper.sh");
-        std::fs::write(
-            &helper,
-            format!(
-                "#!/bin/sh\necho \"args $*\" >&2\necho 'ready keyboard'\necho 'ready pointing'\ncat > '{}'\n",
-                got.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        unsafe { std::env::set_var("KEY_REMAPPER_RELAY_SOCKET", &sock) };
+        let helper = fake_helper(&dir, &got);
 
         let uid = unsafe { libc::getuid() };
-        let mut out = CoreHid::listen(0x05ac, 0x024f, vec![uid]).unwrap();
-        let h = helper.clone();
-        std::thread::spawn(move || relay_once(Some(&h)));
-        for _ in 0..30 {
-            if out.ready() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let mut out = CoreHid::listen(&sock, 0x05ac, 0x024f, vec![uid]).unwrap();
+        let (h, s2) = (helper.clone(), sock.clone());
+        std::thread::spawn(move || relay_once(&s2, Some(&h)));
+        wait_ready(&out);
         if !crate::macos::codesign::self_has_runtime() {
             // hardened runtime 無しで署名されたもの (このテストバイナリ) は agent として受け付けない
             assert!(!out.ready(), "署名を満たさない接続が受け付けられた");
@@ -365,14 +562,37 @@ mod tests {
             return;
         }
         assert!(out.ready(), "helper の ready が届いていない");
+        assert!(!out.root_only());
 
         out.key(crate::keys::LEFT_SHIFT, true);
         out.flush();
-        std::thread::sleep(Duration::from_millis(300));
-        let bytes = std::fs::read(&got).unwrap_or_default();
+        assert_shift_report(&got);
         std::fs::remove_dir_all(&dir).ok();
-        // [種別 1][長さ 67][report id 1, modifiers=shift, ...]
-        assert!(bytes.len() >= 3 + 67, "got {} bytes", bytes.len());
-        assert_eq!(&bytes[..6], &[1, 67, 0, 1, 0x02, 0]);
+    }
+
+    /// daemon が helper を直接起動する経路。動いているあいだは中継を断る
+    #[test]
+    fn direct_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("krm-direct-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("relay.sock");
+        let got = dir.join("got.bin");
+        let helper = fake_helper(&dir, &got);
+
+        let mut out = CoreHid::start_at(&sock, helper, 0x05ac, 0x024f, vec![]).unwrap();
+        wait_ready(&out);
+        assert!(out.ready(), "helper の ready が届いていない");
+        assert!(out.root_only());
+
+        out.key(crate::keys::LEFT_SHIFT, true);
+        out.flush();
+        assert_shift_report(&got);
+
+        if crate::macos::codesign::self_has_runtime() {
+            let s2 = sock.clone();
+            let r = relay_once(&s2, None);
+            assert!(matches!(r, Ok(false)), "直接動いているのに中継を受け付けた: {r:?}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

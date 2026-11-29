@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
 
@@ -15,6 +16,22 @@ use crate::log;
 use crate::macos::{self, hid};
 use crate::output::{Output, corehid, vhid};
 use crate::runtime::{self, Runtime};
+
+/// 画面の前にいるのがインストールしたユーザーか。ログイン画面のあいだは false。
+/// false のあいだは、シェル実行などをユーザーの agent に頼まず、アプリ条件も使わない
+static USER_PRESENT: AtomicBool = AtomicBool::new(true);
+/// agent から最後に届いた最前面アプリ・入力ソース (ユーザーが戻ったら戻す)
+static LAST_CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
+
+fn set_user_present(rt: &mut Runtime, present: bool) {
+    USER_PRESENT.store(present, Ordering::SeqCst);
+    let ctx = if present {
+        LAST_CONTEXT.lock().unwrap().clone().unwrap_or_default()
+    } else {
+        Context::default()
+    };
+    rt.engine.set_context(ctx);
+}
 
 pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
     DevCtx {
@@ -49,8 +66,9 @@ fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
             let Some(h) = helper else {
                 bail!("CoreHID の helper ({}) が見つかりません", corehid::HELPER_NAME)
             };
-            log!("出力: CoreHID ({}。agent が起動して中継する)", h.display());
-            Box::new(corehid::CoreHid::listen(
+            log!("出力: CoreHID ({})", h.display());
+            Box::new(corehid::CoreHid::start(
+                h,
                 s.virtual_keyboard.0,
                 s.virtual_keyboard.1,
                 allow_uids.to_vec(),
@@ -170,6 +188,10 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
 
     Runtime::install("daemon", cfg_path, cfg.clone(), out, move |o| {
         if let Some((kind, arg)) = runtime::effect_parts(o) {
+            if !USER_PRESENT.load(Ordering::SeqCst) {
+                log!("ログイン画面なので {kind} は実行しません");
+                return;
+            }
             let n = server.broadcast(
                 "agent",
                 &Msg::Effect {
@@ -206,22 +228,33 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let mut warned_perm = false;
-    // 画面の前にいるのがインストールしたユーザーのときだけ占有する。別のユーザー (ファストユーザスイッチ
-    // やログイン画面) の入力を、このユーザーのプロセス (agent / helper) に通さないため
+    // 画面の前にいるのがインストールしたユーザーのときだけ占有する。別のユーザー (ファストユーザスイッチ)
+    // の入力を、このユーザーの設定で変換したり、このユーザーのプロセス (agent / helper) に通したりしないため。
+    // ログイン画面 (誰も前にいない) は、出力が root だけで完結しているときに限って占有する
     let allowed = allow_uids.clone();
     let mut console_ok = true;
+    let mut present = true;
     let mut console_tick: u64 = 0;
     macos::add_timer(0.25, move || {
         console_tick += 1;
         if console_tick % 4 == 1 {
-            let now_ok = allowed.is_empty() || macos::console_uid().is_some_and(|u| allowed.contains(&u));
+            let console = macos::console_uid();
+            let now_present = allowed.is_empty() || console.is_some_and(|u| allowed.contains(&u));
+            let root_only = runtime::with(|rt| rt.out.root_only()).unwrap_or(false);
+            let now_ok = now_present || (console.is_none() && root_only);
+            if now_present != present {
+                present = now_present;
+                runtime::with(|rt| set_user_present(rt, now_present));
+            }
             if now_ok != console_ok {
                 log!(
                     "{}",
-                    if now_ok {
-                        "画面の前のユーザーが戻りました"
-                    } else {
-                        "別のユーザー (またはログイン画面) になったので占有を止めます"
+                    match (now_ok, now_present) {
+                        (true, true) => "画面の前のユーザーが戻りました",
+                        (true, false) => "ログイン画面でも変換を続けます",
+                        (false, _) if console.is_none() =>
+                            "ログイン画面になりました。出力が agent 経由なので占有を止めます",
+                        (false, _) => "別のユーザーになったので占有を止めます",
                     }
                 );
             }
@@ -296,7 +329,13 @@ fn start_hid() {
 pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
     let ServerEvent::Message(id, msg) = ev else { return };
     match msg {
-        Msg::Context { app, input_source } => rt.engine.set_context(Context { app, input_source }),
+        Msg::Context { app, input_source } => {
+            let ctx = Context { app, input_source };
+            *LAST_CONTEXT.lock().unwrap() = Some(ctx.clone());
+            if USER_PRESENT.load(Ordering::SeqCst) {
+                rt.engine.set_context(ctx);
+            }
+        }
         Msg::Status => server.send(
             id,
             &Msg::StatusReply {

@@ -13,6 +13,11 @@ use crate::keys::{self, Usage};
 pub trait Output {
     fn name(&self) -> String;
     fn ready(&self) -> bool;
+    /// 出力が root のプロセスだけで完結しているか (ユーザーのプロセスを通らない)。
+    /// true ならログイン画面でも使ってよい
+    fn root_only(&self) -> bool {
+        false
+    }
     fn key(&mut self, usage: Usage, down: bool);
     fn repeat(&mut self, _usage: Usage) {}
     fn pointer(&mut self, dx: i32, dy: i32, v: i32, h: i32);

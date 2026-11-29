@@ -32,8 +32,8 @@ pub fn run() -> ! {
             "入力監視の許可を求めました。システム設定 > プライバシーとセキュリティ > 入力監視 で許可してください: {exe}"
         );
     }
-    // 自作の仮想デバイス (CoreHID) はユーザーのセッションでしか作れないので、ここで helper を動かす
-    // daemon が CoreHID を使わないときは接続先が無いので何もしない
+    // 自作の仮想デバイス (CoreHID) を daemon (root) から作れない環境に備えて、中継を用意しておく。
+    // daemon が直接 helper を動かしている・CoreHID を使わないときは何もしない
     let fallback = crate::output::corehid::find_helper();
     std::thread::Builder::new()
         .name("corehid-relay".into())
