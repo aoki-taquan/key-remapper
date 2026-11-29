@@ -329,10 +329,14 @@ pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSe
         };
         let source = CFRunLoopSourceCreate(std::ptr::null(), 0, &mut sctx);
         CFRunLoopAddSource(runloop.as_concrete_TypeRef(), source, kCFRunLoopCommonModes);
+        // run loop は他のスレッドから signal/wakeup するので、所有権を持っておく
+        // (スレッドが終わって run loop が解放された後に触ると落ちる)
+        let rl = runloop.as_concrete_TypeRef();
+        core_foundation_sys::base::CFRetain(rl as _);
         let inner = Arc::new(QueueInner {
             items: Mutex::new(VecDeque::new()),
             source,
-            runloop: runloop.as_concrete_TypeRef(),
+            runloop: rl,
         });
         (*ctx).inner = Arc::downgrade(&inner);
         // run loop が生きている限りキューも生かす
