@@ -56,6 +56,9 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
         let (applier, known) = (applier.clone(), known.clone());
         runtime::with(|rt| {
             rt.engine.apply_device_map = false;
+            if let Some(path) = runtime::default_state_path() {
+                rt.enable_persist(path);
+            }
             let (a2, k2) = (applier.clone(), known.clone());
             rt.set_on_reload(move |rt| {
                 let cfg = rt.engine.config().clone();

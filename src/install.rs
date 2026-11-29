@@ -316,7 +316,30 @@ pub fn print(standalone: bool, config: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-pub fn install(standalone: bool, config: Option<&Path>) -> Result<()> {
+/// `install --sign` の指定
+#[derive(Debug, Default)]
+pub struct SignOpts {
+    pub identity: Option<String>,
+    pub profile: Option<PathBuf>,
+}
+
+/// 署名用の一時ディレクトリ (ユーザーだけが書ける)。root はここから先へは署名を確かめてから進む
+fn make_staging(user: &User) -> Result<PathBuf> {
+    let mut tmpl = *b"/private/tmp/key-remapper-sign.XXXXXX\0";
+    let p = unsafe { libc::mkdtemp(tmpl.as_mut_ptr() as *mut libc::c_char) };
+    if p.is_null() {
+        bail!("一時ディレクトリを作れません: {}", std::io::Error::last_os_error());
+    }
+    let dir = PathBuf::from(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
+    lchown(&dir, user.uid, user.gid)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) -> Result<()> {
+    if standalone && sign.is_some() {
+        bail!("--sign は daemon のインストール (sudo key-remapper install --sign) でだけ使えます");
+    }
     let (p, user) = plan(standalone, config)?;
     let user = user.unwrap();
     let is_root = unsafe { libc::geteuid() } == 0;
@@ -329,28 +352,84 @@ pub fn install(standalone: bool, config: Option<&Path>) -> Result<()> {
     if !standalone {
         // root で動かすバイナリは root 所有の場所に置く (ユーザーが書き換えられないように)
         ensure_root_dir(Path::new(SYSTEM_DIR), 0o755, GID_WHEEL)?;
+        let src_helper = crate::sign::find_source_helper(&exe);
+        let mut staging = None;
+        let (src_bin, src_helper) = if let Some(opts) = &sign {
+            let dir = make_staging(&user)?;
+            staging = Some(dir.clone());
+            let (d, e) = (dir.display().to_string(), exe.display().to_string());
+            let mut args: Vec<String> = vec!["__sign".into(), d, e];
+            if let Some(h) = &src_helper {
+                args.extend(["--helper".into(), h.display().to_string()]);
+            }
+            if let Some(i) = &opts.identity {
+                args.extend(["--identity".into(), i.clone()]);
+            }
+            if let Some(pr) = &opts.profile {
+                args.extend(["--profile".into(), pr.display().to_string()]);
+            }
+            let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+            let res = as_user(&user, &argv, None);
+            // ここから先はユーザー (やそのユーザーで動くもの) に中身を差し替えさせない
+            lchown(&dir, 0, GID_WHEEL)?;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+            if res.is_err() {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            res?;
+            let b = dir.join("key-remapper");
+            let h = dir.join(crate::sign::HELPER_APP);
+            if !std::fs::symlink_metadata(&b).is_ok_and(|m| m.is_file()) {
+                let _ = std::fs::remove_dir_all(&dir);
+                bail!("署名したファイルが見つかりません: {}", b.display());
+            }
+            let h_ok = std::fs::symlink_metadata(&h).is_ok_and(|m| m.is_dir());
+            (b, h_ok.then_some(h))
+        } else {
+            (exe.clone(), src_helper)
+        };
         let bin = system_bin();
         let tmp = bin.with_extension("new");
         let _ = std::fs::remove_file(&tmp);
-        std::fs::copy(&exe, &tmp).with_context(|| format!("{} をコピーできません", exe.display()))?;
+        std::fs::copy(&src_bin, &tmp).with_context(|| format!("{} をコピーできません", src_bin.display()))?;
         lchown(&tmp, 0, GID_WHEEL)?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, &bin)?;
-        // CoreHID helper があれば一緒に置く (root 所有で)
-        if let Some(dir) = exe.parent() {
-            let app = dir.join(format!("{}.app", crate::output::corehid::HELPER_NAME));
-            if app.exists() {
-                let dst = Path::new(SYSTEM_DIR).join(app.file_name().unwrap());
-                let _ = std::fs::remove_dir_all(&dst);
-                let st = Command::new("/bin/cp").arg("-R").arg(&app).arg(&dst).status()?;
-                let own = Command::new("/usr/sbin/chown")
-                    .args(["-R", "-h", "root:wheel"])
-                    .arg(&dst)
-                    .status()?;
-                if st.success() && own.success() {
-                    println!("CoreHID helper: {}", dst.display());
-                }
+        // CoreHID helper があれば一緒に置く (root 所有で)。無ければ古いものを消す
+        let dst = Path::new(SYSTEM_DIR).join(crate::sign::HELPER_APP);
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            std::fs::remove_dir_all(&dst).or_else(|_| std::fs::remove_file(&dst))?;
+        }
+        let mut helper_ok = false;
+        if let Some(app) = &src_helper {
+            let st = Command::new("/usr/bin/ditto").arg(app).arg(&dst).status()?;
+            let own = Command::new("/usr/sbin/chown")
+                .args(["-R", "-h", "root:wheel"])
+                .arg(&dst)
+                .status()?;
+            if !(st.success() && own.success()) {
+                bail!("{} を置けません", dst.display());
             }
+            helper_ok = true;
+        }
+        if let Some(dir) = staging {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // 置いたもの (root 所有になって、もう書き換えられないもの) の署名を確かめ直す
+        if sign.is_some() && !crate::sign::verify_strict(&bin) {
+            let _ = std::fs::remove_file(&bin);
+            let _ = std::fs::remove_dir_all(&dst);
+            bail!("署名したはずの key-remapper の署名を確かめられません。中止しました");
+        }
+        let reason = crate::sign::check_installed(&bin, helper_ok.then_some(dst.as_path()))?;
+        if let Some(why) = reason {
+            eprintln!(
+                "警告: CoreHID の helper を使えないので外します: {why}
+  (Karabiner のドライバがあればそちらを使います。helper を使うなら `sudo key-remapper install --sign`)"
+            );
+            let _ = std::fs::remove_dir_all(&dst);
+        } else if helper_ok {
+            println!("CoreHID helper: {}", dst.display());
         }
         // daemon のログは admin だけが読める場所に置く
         ensure_root_dir(Path::new("/Library/Logs/key-remapper"), 0o750, GID_ADMIN)?;

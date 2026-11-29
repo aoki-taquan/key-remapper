@@ -733,3 +733,59 @@ fn status_lists_each_layer_once() {
         vec!["nav".to_string(), "sym".to_string(), "base".to_string()]
     );
 }
+
+#[test]
+fn persist_roundtrip_and_reload_keeps_toggles() {
+    let cfg = r#"
+        [layers.base]
+        f14 = "toggle:nav"
+        f20 = "var:lock=1"
+        [layers.nav]
+        h = "left_arrow"
+        "#;
+    let mut t = T::new(cfg);
+    t.tap("f14").tap("f20");
+    let _ = t.take();
+    let p = t.e.persist();
+    assert_eq!(p.toggled, vec!["nav".to_string()]);
+    assert_eq!(p.vars.get("lock").map(String::as_str), Some("1"));
+    assert!(!p.paused);
+
+    // 別のエンジン (再起動後) に戻す
+    let mut t2 = T::new(cfg);
+    let outs = t2.e.restore(&p);
+    t2.record(outs);
+    t2.tap("h");
+    assert_eq!(t2.take(), "+left_arrow -left_arrow");
+    assert_eq!(t2.e.persist(), p);
+
+    // 設定の再読み込みでレイヤーの番号が変わっても、名前で引き継ぐ
+    let c = Arc::new(
+        parse(
+            r#"
+        [layers.base]
+        f14 = "toggle:nav"
+        [layers.extra]
+        a = "b"
+        [layers.nav]
+        h = "left_arrow"
+        "#,
+        )
+        .unwrap(),
+    );
+    let outs = t2.e.set_config(c.clone());
+    t2.record(outs);
+    t2.tap("h");
+    assert_eq!(t2.take(), "+left_arrow -left_arrow");
+
+    // 消えたレイヤーは外れる / 知らない名前は無視する
+    let outs = t2.e.set_config(Arc::new(parse("[layers.base]\n").unwrap()));
+    t2.record(outs);
+    assert!(t2.e.persist().toggled.is_empty());
+    let outs = t2.e.restore(&Persist {
+        toggled: vec!["nope".into(), "base".into()],
+        ..Default::default()
+    });
+    t2.record(outs);
+    assert!(t2.e.persist().toggled.is_empty());
+}

@@ -40,12 +40,16 @@ jobs:
           ./target/release/key-remapper check --config examples/full.toml > /dev/null
 
   swift:
-    name: CoreHID helper (typecheck)
+    name: CoreHID helper (build)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
-      - name: swiftc -typecheck
-        run: swiftc -typecheck corehid/main.swift
+      - name: build (universal, unsigned)
+        run: ./corehid/build-helper.sh dist
+      - name: probe
+        # アドホック署名ではプロファイルが無いので、entitlement 付きの起動はできない。
+        # ここではバイナリが両アーキテクチャで入っていることだけ確かめる
+        run: lipo -info dist/key-remapper-vhid.app/Contents/MacOS/key-remapper-vhid
 
   shell:
     name: shellcheck
@@ -53,4 +57,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck corehid/build.sh
+        run: shellcheck corehid/build.sh corehid/build-helper.sh

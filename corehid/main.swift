@@ -120,8 +120,15 @@ func parentIsTrusted() -> Bool {
     return getppid() == ppid
 }
 
+// install が署名を確かめるための起動確認。プロファイルや entitlement が合わなければ、
+// ここに来る前に macOS が強制終了する (仮想デバイスは作らない)
+if CommandLine.arguments.contains("--probe") {
+    say("ok")
+    exit(0)
+}
+
 if !parentIsTrusted() {
-    say("error 親プロセスが同じチームの証明書で署名された key-remapper ではないため起動しません (make install CODESIGN_IDENTITY=... で署名してください)")
+    say("error 親プロセスが同じチームの証明書で署名された key-remapper ではないため起動しません (sudo key-remapper install --sign で入れ直してください)")
     exit(1)
 }
 

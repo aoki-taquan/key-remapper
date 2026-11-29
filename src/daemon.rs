@@ -163,7 +163,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     let cfg = runtime::load_or_empty(&cfg_path, &loader);
     if !macos::codesign::self_has_runtime() {
         log!(
-            "警告: このバイナリは hardened runtime 付きで署名されていません。agent との接続を受け付けられないので\n  `make install CODESIGN_IDENTITY=...` (codesign --options runtime) で入れ直してください"
+            "警告: このバイナリは hardened runtime 付きで署名されていません。agent との接続を受け付けられないので\n  `sudo key-remapper install --sign` で入れ直してください"
         );
     }
     let out = make_output(&cfg, &allow_uids)?;
@@ -207,6 +207,9 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     });
     runtime::with(|rt| {
         rt.set_loader(loader.clone());
+        if let Some(path) = runtime::default_state_path() {
+            rt.enable_persist(path);
+        }
         rt.set_on_reload(|rt| {
             let cfg = rt.engine.config().clone();
             let c2 = cfg.clone();

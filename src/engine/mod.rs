@@ -63,6 +63,16 @@ pub struct DevCtx {
     pub mouse: MouseSettings,
 }
 
+/// 再起動・再読み込みをまたいで残す状態 (トグルしたレイヤー、変数、一時停止)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Persist {
+    pub paused: bool,
+    /// トグルしたレイヤーの名前 (古い順)
+    pub toggled: Vec<String>,
+    pub vars: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub paused: bool,
@@ -225,9 +235,40 @@ impl Engine {
     /// 設定を差し替える。押下中のものはすべて離す。
     pub fn set_config(&mut self, cfg: Arc<Config>) -> Vec<Out> {
         self.release_all();
+        // トグル中のレイヤーは名前で引き継ぐ (設定の変更で番号が変わっても、消えたものだけ外れる)
+        let names = self.toggled_names();
         self.cfg = cfg;
-        self.toggled.clear();
+        self.toggled = self.layer_indices(&names);
         std::mem::take(&mut self.outs)
+    }
+
+    fn toggled_names(&self) -> Vec<String> {
+        self.toggled
+            .iter()
+            .filter_map(|i| self.cfg.layers.get(*i).map(|l| l.name.clone()))
+            .collect()
+    }
+
+    fn layer_indices(&self, names: &[String]) -> Vec<usize> {
+        names
+            .iter()
+            .filter_map(|n| self.cfg.layers.iter().position(|l| &l.name == n))
+            .filter(|i| *i != 0)
+            .collect()
+    }
+
+    pub fn persist(&self) -> Persist {
+        Persist {
+            paused: self.paused,
+            toggled: self.toggled_names(),
+            vars: self.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+
+    pub fn restore(&mut self, p: &Persist) -> Vec<Out> {
+        self.toggled = self.layer_indices(&p.toggled);
+        self.vars = p.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        self.set_paused(p.paused)
     }
 
     pub fn set_context(&mut self, ctx: Context) {

@@ -1,15 +1,15 @@
 name: Release
 
-# v0.2.0 のようなタグを push すると、universal バイナリを作って GitHub Release に載せる。
+# v0.3.0 のようなタグを push すると、universal バイナリと CoreHID の helper を作って GitHub Release に載せる。
 #
-# 署名 (任意): 次の secrets があればその証明書で署名する。無ければアドホック署名。
-#   MACOS_CERT_P12_BASE64  … 証明書と秘密鍵を書き出した .p12 を base64 にしたもの
-#   MACOS_CERT_PASSWORD    … .p12 のパスワード
-#   MACOS_SIGN_IDENTITY    … codesign に渡す名前 (例: "Apple Development: Your Name (XXXXXXXXXX)")
-# secrets は environment "release" に置き、v* タグからの実行だけが読めるようにしてある。
-# 署名用の秘密を扱うので、使う action はタグではなくコミット SHA で固定する (タグの付け替えに備えて)。
-# CoreHID の helper は、登録済みの Mac 向けの開発用プロファイルが必要なので CI では作らない
-# (各自 `make corehid TEAM=...` でビルドする)。
+# 署名はしない (アドホック署名のみ)。署名用の秘密鍵を CI に置かないため。
+# 各 Mac で `sudo key-remapper install --sign` が、その Mac のキーチェーンの証明書と
+# プロビジョニングプロファイルで署名してから入れる。
+#
+# 中身:
+#   bin/key-remapper
+#   libexec/key-remapper/key-remapper-vhid.app
+#   share/key-remapper/{examples,README.md,PRIVACY.md}
 
 on:
   push:
@@ -24,7 +24,6 @@ env:
 jobs:
   release:
     runs-on: macos-15
-    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +46,7 @@ jobs:
       - name: test
         run: cargo test --locked
 
-      - name: build (universal)
+      - name: build key-remapper (universal)
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
@@ -55,57 +54,24 @@ jobs:
           lipo -create -output dist/key-remapper \
             target/aarch64-apple-darwin/release/key-remapper \
             target/x86_64-apple-darwin/release/key-remapper
+          codesign --force --options runtime --sign - --identifier com.a-taquan.key-remapper dist/key-remapper
           lipo -info dist/key-remapper
 
-      - name: Import signing certificate
-        id: cert
-        env:
-          P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          if [ -z "$P12" ]; then
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          kc="$RUNNER_TEMP/signing.keychain-db"
-          kcpass="$(openssl rand -hex 16)"
-          security create-keychain -p "$kcpass" "$kc"
-          security set-keychain-settings -lut 3600 "$kc"
-          security unlock-keychain -p "$kcpass" "$kc"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/cert.p12"
-          echo "keychain=$kc" >> "$GITHUB_OUTPUT"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-
-      - name: codesign
-        env:
-          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          SIGNED: ${{ steps.cert.outputs.signed }}
-        run: |
-          if [ "$SIGNED" = "true" ]; then
-            codesign --force --options runtime --timestamp --sign "$IDENTITY" \
-              --identifier com.a-taquan.key-remapper dist/key-remapper
-          else
-            codesign --force --options runtime --sign - --identifier com.a-taquan.key-remapper dist/key-remapper
-          fi
-          codesign --display --verbose=2 dist/key-remapper
-
-      - name: Remove signing keychain
-        if: always() && steps.cert.outputs.keychain != ''
-        env:
-          KC: ${{ steps.cert.outputs.keychain }}
-        run: security delete-keychain "$KC" || true
+      - name: build CoreHID helper (universal, unsigned)
+        run: ./corehid/build-helper.sh dist
 
       - name: package
         run: |
           name="key-remapper-${GITHUB_REF_NAME}-macos-universal"
-          mkdir -p "pkg/$name"
-          cp dist/key-remapper README.md PRIVACY.md Makefile "pkg/$name/"
-          cp -R examples corehid "pkg/$name/"
-          tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          root="pkg/$name"
+          mkdir -p "$root/bin" "$root/libexec/key-remapper" "$root/share/key-remapper"
+          cp dist/key-remapper "$root/bin/"
+          ditto dist/key-remapper-vhid.app "$root/libexec/key-remapper/key-remapper-vhid.app"
+          cp -R examples README.md PRIVACY.md "$root/share/key-remapper/"
+          "$root/bin/key-remapper" --version
+          "$root/bin/key-remapper" check --config "$root/share/key-remapper/examples/full.toml" > /dev/null
+          # macOS の tar は拡張属性を ._* として入れてしまうので外す
+          COPYFILE_DISABLE=1 tar --no-xattrs -C pkg -czf "dist/$name.tar.gz" "$name"
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 
       - name: GitHub Release

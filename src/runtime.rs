@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use crate::config::{self, Config};
-use crate::engine::{Engine, In, Out};
+use crate::engine::{Engine, In, Out, Persist};
 use crate::log;
 use crate::macos::OneShotTimer;
 use crate::output::Output;
@@ -79,6 +79,9 @@ pub struct Runtime {
     loader: Loader,
     loading: bool,
     reload_tx: Option<crate::macos::MainSender<anyhow::Result<Config>>>,
+    /// 状態 (トグル・変数・一時停止) の保存先と、最後に保存した内容
+    state_path: Option<PathBuf>,
+    saved: Persist,
 }
 
 thread_local! {
@@ -118,6 +121,8 @@ impl Runtime {
             loader: Arc::new(|p: &Path| config::load(p)),
             loading: false,
             reload_tx: None,
+            state_path: None,
+            saved: Persist::default(),
         };
         RT.with(|r| *r.borrow_mut() = Some(rt));
         let tx = crate::macos::main_queue(|res: anyhow::Result<Config>| {
@@ -132,6 +137,45 @@ impl Runtime {
         crate::macos::add_timer(0.5, || {
             with(|rt| rt.housekeeping());
         });
+    }
+
+    /// 状態を path に保存するようにし、前回保存した状態があれば戻す
+    pub fn enable_persist(&mut self, path: PathBuf) {
+        if let Some(p) = load_state(&path) {
+            let outs = self.engine.restore(&p);
+            self.apply(outs);
+            let p = self.engine.persist();
+            if p != Persist::default() {
+                log!(
+                    "前回の状態を戻しました (レイヤー: {:?}、変数: {} 個{})",
+                    p.toggled,
+                    p.vars.len(),
+                    if p.paused {
+                        "、一時停止中。`key-remapper resume` で再開"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            self.saved = p;
+        }
+        self.state_path = Some(path);
+    }
+
+    fn save_state(&mut self) {
+        let Some(path) = &self.state_path else { return };
+        let now = self.engine.persist();
+        if now == self.saved {
+            return;
+        }
+        match save_state(path, &now) {
+            Ok(()) => self.saved = now,
+            Err(e) => {
+                log!("状態を保存できません ({}): {e}", path.display());
+                // 失敗し続けてもログを埋めないよう、同じ内容では再試行しない
+                self.saved = now;
+            }
+        }
     }
 
     pub fn set_loader(&mut self, loader: Loader) {
@@ -225,6 +269,7 @@ impl Runtime {
     }
 
     fn housekeeping(&mut self) {
+        self.save_state();
         if TERM.load(Ordering::SeqCst) || self.exit_requested.is_some() {
             let reason = self
                 .exit_requested
@@ -243,6 +288,7 @@ impl Runtime {
 
     fn shutdown(&mut self, reason: &str) -> ! {
         log!("終了します: {reason}");
+        self.save_state();
         let outs = self.engine.reset();
         self.apply(outs);
         if let Some(mut f) = self.on_shutdown.take() {
@@ -251,6 +297,62 @@ impl Runtime {
         // exit code 0 = launchd は再起動しない (KeepAlive.SuccessfulExit = false)
         std::process::exit(0);
     }
+}
+
+// ---- 状態の保存 -------------------------------------------------------------------------
+
+const MAX_STATE_BYTES: u64 = 64 * 1024;
+
+/// 状態の保存先。root (daemon) は root 所有のインストール先、それ以外はユーザーのディレクトリ
+pub fn default_state_path() -> Option<PathBuf> {
+    if unsafe { libc::geteuid() } == 0 {
+        return Some(Path::new(crate::install::SYSTEM_DIR).join("state.json"));
+    }
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Application Support/key-remapper/state.json"))
+}
+
+fn load_state(path: &Path) -> Option<Persist> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    f.take(MAX_STATE_BYTES).read_to_string(&mut text).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            log!("保存した状態を読めないので無視します ({}): {e}", path.display());
+            None
+        }
+    }
+}
+
+/// 一時ファイルに書いてから置き換える (途中で落ちても壊れたファイルを残さない)
+fn save_state(path: &Path, p: &Persist) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)?;
+    f.write_all(serde_json::to_string_pretty(p)?.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
 }
 
 /// キー/ポインタの出力を送り、それ以外 (副作用など) を返す。
@@ -289,6 +391,7 @@ pub fn status_json(rt: &Runtime) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "mode": rt.mode,
+        "version": env!("CARGO_PKG_VERSION"),
         "output": rt.out.name(),
         "ready": rt.out.ready(),
         "config": rt.cfg_path.display().to_string(),
@@ -415,5 +518,29 @@ mod tests {
             "英数の押下が送られていない: {:?}",
             r.sent
         );
+    }
+
+    #[test]
+    fn state_file_roundtrip_and_refuses_symlink() {
+        let dir = std::env::temp_dir().join(format!("krm-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("state.json");
+        let mut p = Persist {
+            paused: true,
+            toggled: vec!["nav".into()],
+            ..Default::default()
+        };
+        p.vars.insert("lock".into(), "1".into());
+        save_state(&path, &p).unwrap();
+        assert_eq!(load_state(&path), Some(p.clone()));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(load_state(&link), None);
+        std::fs::write(&path, "{ broken").unwrap();
+        assert_eq!(load_state(&path), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

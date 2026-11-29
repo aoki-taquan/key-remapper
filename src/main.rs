@@ -11,6 +11,7 @@ mod keys;
 mod macos;
 mod output;
 mod runtime;
+mod sign;
 mod standalone;
 
 use std::path::PathBuf;
@@ -67,8 +68,10 @@ key-remapper — macOS 用のキーリマッパー (設定は TOML、GUI なし)
   pause / resume                   一時停止 / 再開
 
 インストール:
-  sudo key-remapper install [--config PATH]
-                                   daemon (root) + agent を launchd に登録して起動
+  sudo key-remapper install [--config PATH] [--sign [--identity X] [--profile P]]
+                                   daemon (root) + agent を launchd に登録して起動。
+                                   --sign: この Mac のキーチェーンの証明書とプロビジョニング
+                                   プロファイルで署名してから入れる (配布物は署名していない)
   key-remapper install --standalone [--config PATH]
                                    ドライバなしの standalone を登録して起動
   install [--standalone] --print   plist を表示するだけ (dotfiles で管理したい場合)
@@ -210,8 +213,28 @@ fn real_main() -> Result<()> {
             if args.take_flag("--print") {
                 install::print(standalone, explicit.as_deref())?;
             } else {
-                install::install(standalone, explicit.as_deref())?;
+                let sign = args.take_flag("--sign");
+                let identity = args.take_value(&["--identity"])?;
+                let profile = args.take_value(&["--profile"])?.map(PathBuf::from);
+                let opts = (sign || identity.is_some() || profile.is_some())
+                    .then_some(install::SignOpts { identity, profile });
+                install::install(standalone, explicit.as_deref(), opts)?;
             }
+        }
+        "__sign" => {
+            let helper = args.take_value(&["--helper"])?.map(PathBuf::from);
+            let identity = args.take_value(&["--identity"])?;
+            let profile = args.take_value(&["--profile"])?.map(PathBuf::from);
+            let (Some(out), Some(bin)) = (args.rest.first(), args.rest.get(1)) else {
+                bail!("usage: __sign OUT BIN [--helper APP] [--identity X] [--profile P]")
+            };
+            sign::sign_into(
+                std::path::Path::new(out),
+                std::path::Path::new(bin),
+                helper.as_deref(),
+                identity.as_deref(),
+                profile.as_deref(),
+            )?;
         }
         "__user-file" => {
             let (Some(op), Some(path)) = (args.rest.first(), args.rest.get(1)) else {
@@ -235,6 +258,14 @@ fn real_main() -> Result<()> {
 fn print_status(s: &serde_json::Value) {
     let g = |k: &str| s.get(k).cloned().unwrap_or_default();
     println!("mode:    {}", g("mode").as_str().unwrap_or("?"));
+    let running = g("version");
+    let running = running.as_str().unwrap_or("?");
+    let mine = env!("CARGO_PKG_VERSION");
+    if running == mine {
+        println!("version: {running}");
+    } else {
+        println!("version: {running} (このコマンドは {mine}。入れ直すなら `sudo key-remapper install --sign`)");
+    }
     println!(
         "output:  {} (ready={})",
         g("output").as_str().unwrap_or("?"),

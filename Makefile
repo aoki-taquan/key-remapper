@@ -1,23 +1,33 @@
-# 署名に使う証明書。アドホック署名 (-) だとビルドのたびに macOS の権限を許可し直すことになる。
-# Apple Development / Developer ID / 自己署名のコード署名証明書のどれかを指定すると、一度の許可で済む。
-#   例: make install CODESIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)"
-CODESIGN_IDENTITY ?= -
+# ソースから入れる場合:
+#   make install                     … ビルドして、この Mac の証明書とプロファイルで署名して入れる
+#   make install IDENTITY="Apple Development: ..."   … 証明書を指定する場合
+#   make install PROFILE=path/to.provisionprofile   … プロファイルを指定する場合
+# 署名は `key-remapper install --sign` が行う (証明書はキーチェーン、プロファイルは
+# ~/Library/Developer/Xcode/UserData/Provisioning Profiles か ~/Library/MobileDevice/Provisioning Profiles から探す)。
+IDENTITY ?=
+PROFILE ?=
 IDENTIFIER := com.a-taquan.key-remapper
 PREFIX ?= $(HOME)/.local
 BIN := target/release/key-remapper
+SIGN_ARGS := --sign $(if $(IDENTITY),--identity "$(IDENTITY)") $(if $(PROFILE),--profile "$(PROFILE)")
 
-.PHONY: build test install install-standalone uninstall corehid
+.PHONY: build helper test install install-standalone uninstall corehid
 
+# 開発用のビルド (アドホック署名。install --sign で署名し直す)
 build:
 	cargo build --release
-	codesign --force --options runtime --sign "$(CODESIGN_IDENTITY)" --identifier $(IDENTIFIER) $(BIN)
+	codesign --force --options runtime --sign - --identifier $(IDENTIFIER) $(BIN)
+
+# CoreHID の helper (署名なし。Xcode 不要)
+helper:
+	./corehid/build-helper.sh
 
 test:
 	cargo test
 
-# daemon (root) + agent。仮想キーボードのドライバ (Karabiner-DriverKit-VirtualHIDDevice) が必要
-install: build
-	sudo $(BIN) install
+# daemon (root) + agent
+install: build helper
+	sudo $(BIN) install $(SIGN_ARGS)
 
 # ドライバなし。ユーザー権限のイベントタップで動く (機能に制約あり)
 install-standalone: build
@@ -29,7 +39,8 @@ install-standalone: build
 uninstall:
 	sudo $(BIN) uninstall
 
-# CoreHID の仮想デバイス helper。App ID に HID Virtual Device (development) が必要
+# Xcode の自動署名で helper を作る (プロファイルの取得と Mac の登録も Xcode が行う)。
+# プロファイルを手で用意しない場合に、最初に一度だけ使う
 #   make corehid TEAM=XXXXXXXXXX
 corehid:
 	TEAM="$(TEAM)" ./corehid/build.sh

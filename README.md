@@ -68,24 +68,65 @@ corehid の helper は daemon (root) が直接起動する。root から仮想�
 
 ## インストール
 
+配布物 (GitHub Release) は**署名していない**。署名用の秘密鍵を CI に置かないため。
+各 Mac で `sudo key-remapper install --sign` が、その Mac のキーチェーンにある証明書と
+プロビジョニングプロファイルで署名してから、root 所有の場所に入れる。Rust や Xcode は要らない。
+
+### Release から入れる (Rust 不要)
+
 ```sh
-# 1. (corehid を使わない場合) 仮想キーボードのドライバ。Karabiner-Elements を入れていれば入っている
-#    単体で入れる場合: https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases
+# 1. 取ってきて展開 (Nix なら下の「Nix」を参照)
+v=v0.3.0
+curl -LO https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz
+tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
 # 2. Karabiner-Elements を終了する (同時に動かすとデバイスの取り合いになる)
 # 3. 設定を置く
 mkdir -p ~/.config/key-remapper
-key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # または examples/config.toml をコピー
-# 4. 自作の仮想デバイス helper をビルド (Karabiner のドライバを使うなら不要)
-make corehid TEAM=XXXXXXXXXX
-# 5. ビルドして登録
-make install CODESIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)"
+./bin/key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # または share/key-remapper/examples/ から
+# 4. 署名して登録
+sudo ./bin/key-remapper install --sign
 ```
 
-`sudo key-remapper install` は次を行う:
+### ソースから入れる
 
-- バイナリを `/Library/Application Support/key-remapper/` (root 所有) にコピー
-- LaunchDaemon `com.a-taquan.key-remapper` (root、`daemon`) を登録
-- LaunchAgent `com.a-taquan.key-remapper.agent` (ユーザー、`agent`) を登録
+```sh
+make install                                   # = cargo build + helper のビルド + sudo key-remapper install --sign
+make install IDENTITY="Apple Development: ..."  # 証明書を指定する場合
+make install PROFILE=path/to.provisionprofile   # プロファイルを指定する場合
+```
+
+### `install --sign` がやること
+
+1. キーチェーンから証明書を選ぶ (`--identity` で指定、無ければ Apple Development → Developer ID の順)
+2. key-remapper 本体を hardened runtime 付きで署名する
+3. CoreHID の helper 用のプロビジョニングプロファイルを探す
+   (`~/Library/Developer/Xcode/UserData/Provisioning Profiles`、`~/Library/MobileDevice/Provisioning Profiles`、
+   `~/.config/key-remapper/`。`--profile` で指定もできる)。
+   App ID が `TEAM.com.a-taquan.key-remapper`、HID Virtual Device を含み、期限内で、この Mac が登録されているもの
+4. helper にプロファイルを入れて entitlement 付きで署名し、起動できるか確かめる
+5. `/Library/Application Support/key-remapper/` (root 所有) にコピーし、置いたものの署名を確かめ直す
+6. LaunchDaemon `com.a-taquan.key-remapper` (root、`daemon`) と LaunchAgent `com.a-taquan.key-remapper.agent` (ユーザー、`agent`) を登録
+
+署名はユーザーの権限で一時ディレクトリの中で行う (root はユーザーのキーチェーンを触らない)。
+プロファイルが見つからなければ helper は入れずに続け、Karabiner のドライバがあればそちらを使う。
+同じ証明書で署名し続ける限り、バージョンを上げても入力監視の許可は取り直しにならない。
+
+### 新しい Mac を用意するとき
+
+1. 証明書: Xcode > Settings > Accounts でチームにログインして Apple Development 証明書を作る
+   (または別の Mac のキーチェーンから秘密鍵ごと .p12 で書き出して読み込む)
+2. この Mac の Provisioning UDID を調べる: `system_profiler SPHardwareDataType | grep "Provisioning UDID"`
+3. [developer.apple.com](https://developer.apple.com/account/resources/devices/list) の Devices にその UDID を登録
+4. Profiles で **macOS App Development** のプロファイルを作り直す
+   (App ID `com.a-taquan.key-remapper`、上の証明書、登録した Mac を含める)。ダウンロードして
+   `~/Library/MobileDevice/Provisioning Profiles/` に置く
+   (Xcode があるなら `make corehid TEAM=XXXXXXXXXX` で 3〜4 を自動でやってもよい)
+5. `sudo key-remapper install --sign`
+
+開発用ではない HID Virtual Device の承認が下りれば、Developer ID で署名・公証したものを配れるので、
+2〜4 は不要になる。
+
+### 許可
 
 初回は **入力監視 (Input Monitoring)** の許可が必要。インストール直後に agent が許可を求める
 ダイアログを出すので、許可すれば daemon も自動で動き始める (権限は署名に紐づくので、同じバイナリの
@@ -94,17 +135,20 @@ daemon にも効く)。ダイアログが出ない場合は システム設定 >
 CoreHID の helper は入力を読まないので許可は不要。
 仮想キーボードの準備ができるまで物理キーボードは占有しないので、途中で入力できなくなることはない。
 
-CoreHID を使う場合は、key-remapper 本体を **helper と同じチームの証明書で署名する** こと
-(`make install CODESIGN_IDENTITY="Apple Development: ..."`)。helper は親プロセスの署名を確かめ、
-一致しなければ起動しない (他のプログラムに仮想キーボード経由でキー入力を注入させないため)。
+helper は親プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめ、一致しなければ起動しない
+(他のプログラムに仮想キーボード経由でキー入力を注入させないため)。
 
 ドライバなしで使う場合は `make install-standalone` (アクセシビリティと入力監視の許可が必要)。
 
-### 権限を毎回取り直さないために
+### 永続化
 
-macOS の権限は実行ファイルの署名に紐づく。アドホック署名 (`CODESIGN_IDENTITY` 未指定) だと
-ビルドのたびに署名が変わり、許可し直しになる。Apple Development / Developer ID の証明書や、
-キーチェーンアクセスで作った自己署名のコード署名証明書で署名すれば、一度の許可で済む。
+- 自動起動: LaunchDaemon / LaunchAgent (`RunAtLoad`) なので、再起動後も自動で動く。落ちたら launchd が起動し直す
+  (`ctrl + space + esc` の緊急終了だけは、次の起動まで止まったまま)
+- 状態: `toggle:` で切り替えたレイヤー、`var:` の値、一時停止は
+  `/Library/Application Support/key-remapper/state.json` (standalone は
+  `~/Library/Application Support/key-remapper/state.json`) に保存し、再起動・設定の再読み込みのあとも戻す
+  (設定から消えたレイヤーは外れる)
+- 設定: dotfiles で管理する (下の「dotfiles との組み合わせ」)
 
 ## コマンド
 
@@ -112,7 +156,8 @@ macOS の権限は実行ファイルの署名に紐づく。アドホック署�
 check / devices / monitor / keys      設定の検証、デバイス一覧、押したキーの名前、キー名一覧
 import-karabiner [PATH]               karabiner.json を変換 (既定 ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      動作中のものを操作
-install [--standalone] [--print]      launchd に登録 (--print は plist を表示するだけ)
+install [--sign] [--standalone] [--print]
+                                      launchd に登録 (--sign は署名してから。--print は plist を表示するだけ)
 uninstall / restart
 ```
 
@@ -130,9 +175,32 @@ uninstall / restart
 ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml
 ```
 
+home-manager なら、作業ツリーを直接指しておくと保存するだけで反映される (darwin-rebuild 不要):
+
+```nix
+xdg.configFile."key-remapper/config.toml".source =
+  config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/dotfiles/files/config/key-remapper/config.toml";
+```
+
+store に固めたい場合は `.source = ./config.toml;` でもよい (世代を切り替えると自動で読み直す)。
+
+### Nix
+
+この repo の flake は Release の配布物をそのまま包む (ビルドしないので Rust も Xcode も要らない):
+
+```nix
+# flake.nix の inputs
+key-remapper.url = "github:aoki-taquan/key-remapper";
+# nix-darwin の設定
+environment.systemPackages = [ inputs.key-remapper.packages.${pkgs.system}.default ];
+```
+
+daemon は root 所有の場所に置いた署名済みのコピーを動かすので、入れた / 上げたあとに一度だけ
+`sudo key-remapper install --sign` を実行する (署名は store の外で行い、store の中身は変えない)。
+キーチェーンを使う処理を activation で root として動かすのは不安定なので、自動ではやらない。
+`key-remapper status` で、動いているものと入れたものの版が違えば知らせる。
+
 launchd の plist も dotfiles で管理したい場合は `key-remapper install --print` の出力を使う。
-home-manager なら `xdg.configFile."key-remapper/config.toml".source = ./config.toml;` だけでよい
-(daemon は root 所有の場所に置く必要があるので、バイナリの配置は `sudo key-remapper install` に任せる)。
 
 ## 設定リファレンス
 
