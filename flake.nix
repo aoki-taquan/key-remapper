@@ -14,7 +14,10 @@
     in
     {
       packages = forAll (pkgs: rec {
+        # Release の配布物 (CoreHID helper 入り)
         key-remapper = pkgs.callPackage ./nix/package.nix { };
+        # ソースからのビルド (helper なし)
+        key-remapper-src = pkgs.callPackage ./nix/source.nix { };
         default = key-remapper;
       });
 

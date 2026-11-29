@@ -186,7 +186,13 @@ store に固めたい場合は `.source = ./config.toml;` でもよい (世代�
 
 ### Nix
 
-この repo の flake は Release の配布物をそのまま包む (ビルドしないので Rust も Xcode も要らない):
+この repo の flake の package:
+
+| package | 中身 |
+|---|---|
+| `default` / `key-remapper` | Release の配布物をそのまま包む (ビルドしない。CoreHID helper 入り) |
+| `key-remapper-src` | ソースからビルド (Rust は Nix が用意する。helper なし = 仮想キーボードは Karabiner のドライバ) |
+
 
 ```nix
 # flake.nix の inputs
