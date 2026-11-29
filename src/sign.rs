@@ -74,22 +74,95 @@ fn entitlements_json(path: &Path) -> Option<serde_json::Value> {
     plist_to_json(&out.stdout)
 }
 
-/// 標準入力の plist (xml) を JSON にする。日付などを含むものは扱えないので、呼ぶ側で切り出してから渡す
+/// XML の plist を JSON の値にする (プロファイルや entitlements に出てくる範囲: dict / array / string /
+/// true / false / integer / real / date)。plutil の json 出力は macOS の版で扱える範囲が違うので自前で読む
 fn plist_to_json(xml: &[u8]) -> Option<serde_json::Value> {
-    use std::io::Write;
-    if xml.is_empty() {
-        return None;
+    let text = std::str::from_utf8(xml).ok()?;
+    let body = &text[text.find("<plist")?..];
+    let body = &body[body.find('>')? + 1..];
+    let mut p = PlistParser { s: body };
+    p.value()
+}
+
+struct PlistParser<'a> {
+    s: &'a str,
+}
+
+impl PlistParser<'_> {
+    /// 次のタグ (`<name>` / `</name>` / `<name/>`) を読む。(名前, 閉じタグか, 空要素か)
+    fn tag(&mut self) -> Option<(String, bool, bool)> {
+        let start = self.s.find('<')?;
+        let end = self.s[start..].find('>')? + start;
+        let inner = self.s[start + 1..end].trim();
+        self.s = &self.s[end + 1..];
+        let closing = inner.starts_with('/');
+        let empty = inner.ends_with('/');
+        let name = inner.trim_matches('/').split_whitespace().next()?.to_string();
+        Some((name, closing, empty))
     }
-    let mut child = Command::new("/usr/bin/plutil")
-        .args(["-convert", "json", "-o", "-", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    child.stdin.take()?.write_all(xml).ok()?;
-    let out = child.wait_with_output().ok()?;
-    serde_json::from_slice(&out.stdout).ok()
+
+    fn text_until(&mut self, name: &str) -> Option<String> {
+        let close = format!("</{name}>");
+        let i = self.s.find(&close)?;
+        let raw = self.s[..i].trim();
+        self.s = &self.s[i + close.len()..];
+        Some(
+            raw.replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&"),
+        )
+    }
+
+    fn value(&mut self) -> Option<serde_json::Value> {
+        let (name, closing, empty) = self.tag()?;
+        if closing {
+            return None;
+        }
+        self.value_of(&name, empty)
+    }
+
+    fn value_of(&mut self, name: &str, empty: bool) -> Option<serde_json::Value> {
+        use serde_json::Value;
+        Some(match (name, empty) {
+            ("true", _) => Value::Bool(true),
+            ("false", _) => Value::Bool(false),
+            ("string" | "date" | "data", true) => Value::String(String::new()),
+            ("string" | "date" | "data", false) => Value::String(self.text_until(name)?),
+            ("integer", false) => serde_json::json!(self.text_until(name)?.parse::<i64>().ok()?),
+            ("real", false) => serde_json::json!(self.text_until(name)?.parse::<f64>().ok()?),
+            ("array", true) => Value::Array(vec![]),
+            ("dict", true) => Value::Object(Default::default()),
+            ("array", false) => {
+                let mut v = Vec::new();
+                loop {
+                    let (n, closing, empty) = self.tag()?;
+                    if closing {
+                        break;
+                    }
+                    v.push(self.value_of(&n, empty)?);
+                }
+                Value::Array(v)
+            }
+            ("dict", false) => {
+                let mut m = serde_json::Map::new();
+                loop {
+                    let (n, closing, _) = self.tag()?;
+                    if closing {
+                        break;
+                    }
+                    if n != "key" {
+                        return None;
+                    }
+                    let k = self.text_until("key")?;
+                    m.insert(k, self.value()?);
+                }
+                Value::Object(m)
+            }
+            _ => return None,
+        })
+    }
 }
 
 /// helper を起動だけしてみる (`--probe`)。プロファイル・証明書・entitlement が合わないと
@@ -266,15 +339,6 @@ fn now_iso() -> String {
     )
 }
 
-/// `plutil -extract KEY xml1` の出力 (`<string>...</string>` など 1 つの値) から中身を取り出す
-fn plist_value(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let start = xml.find(&open)? + open.len();
-    let len = xml[start..].find(&format!("</{tag}>"))?;
-    let v = xml[start..start + len].trim();
-    Some(v.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
-}
-
 fn extract(plist: &Path, key: &str, fmt: &str) -> Option<String> {
     let out = Command::new("/usr/bin/plutil")
         .args(["-extract", key, fmt, "-o", "-"])
@@ -307,10 +371,10 @@ fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Re
 /// 復号したプロファイル (plist) が、この用途に使えるか確かめる
 fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, now: &str) -> Result<Profile, String> {
     let decoded = decoded.to_path_buf();
-    let json = |k: &str| extract(&decoded, k, "json").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-    // 1 つの値は json にできず、raw 形式の出し方は macOS の版で違うことがあるので、xml1 で取り出して読む
-    let scalar = |k: &str, tag: &str| extract(&decoded, k, "xml1").and_then(|x| plist_value(&x, tag));
-    let name = scalar("Name", "string").unwrap_or_default();
+    // plutil の json / raw 形式は macOS の版で扱える範囲や出し方が違うので、xml1 で取り出して自前で読む
+    let json = |k: &str| extract(&decoded, k, "xml1").and_then(|x| plist_to_json(x.as_bytes()));
+    let string = |k: &str| json(k).and_then(|v| v.as_str().map(str::to_string));
+    let name = string("Name").unwrap_or_default();
     let platforms = json("Platform").unwrap_or_default();
     if !platforms.as_array().is_some_and(|a| a.iter().any(|p| p == "OSX")) {
         return Err("macOS 用ではありません".into());
@@ -330,11 +394,11 @@ fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, 
     if ents.get(ENT_HID).and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("{ENT_HID} が含まれていません"));
     }
-    let expires = scalar("ExpirationDate", "date").unwrap_or_default();
+    let expires = string("ExpirationDate").unwrap_or_default();
     if expires.as_str() <= now {
         return Err(format!("期限切れです ({expires})"));
     }
-    let all = extract(&decoded, "ProvisionsAllDevices", "xml1").is_some_and(|x| x.contains("<true/>"));
+    let all = json("ProvisionsAllDevices").and_then(|v| v.as_bool()) == Some(true);
     if !all {
         let devices = json("ProvisionedDevices").unwrap_or_default();
         let listed = device.is_some_and(|d| devices.as_array().is_some_and(|a| a.iter().any(|x| x == d)));
@@ -531,10 +595,46 @@ mod tests {
     }
 
     #[test]
-    fn reads_plist_dates() {
-        let xml = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<date>2027-11-29T06:02:19Z</date>\n</plist>\n";
-        assert_eq!(plist_value(xml, "date").as_deref(), Some("2027-11-29T06:02:19Z"));
-        assert_eq!(plist_value("<plist><string>x</string></plist>", "date"), None);
+    fn parses_xml_plists_without_plutil() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Name</key>
+	<string>A &amp; B</string>
+	<key>When</key>
+	<date>2027-11-29T06:02:19Z</date>
+	<key>Cert</key>
+	<data>
+	AAEC
+	</data>
+	<key>On</key><true/>
+	<key>Off</key><false/>
+	<key>N</key><integer>42</integer>
+	<key>List</key>
+	<array>
+		<string>OSX</string>
+		<string/>
+	</array>
+	<key>Empty</key><array/>
+	<key>Nested</key><dict><key>k</key><string>v</string></dict>
+</dict>
+</plist>
+"#;
+        let v = plist_to_json(xml).unwrap();
+        assert_eq!(v["Name"], "A & B");
+        assert_eq!(v["When"], "2027-11-29T06:02:19Z");
+        assert_eq!(v["Cert"], "AAEC");
+        assert_eq!(v["On"], true);
+        assert_eq!(v["Off"], false);
+        assert_eq!(v["N"], 42);
+        assert_eq!(v["List"], serde_json::json!(["OSX", ""]));
+        assert_eq!(v["Empty"], serde_json::json!([]));
+        assert_eq!(v["Nested"]["k"], "v");
+        // 1 つの値だけの plist (plutil -extract KEY xml1 の出力)
+        assert_eq!(plist_to_json(b"<plist version=\"1.0\"><true/></plist>").unwrap(), true);
+        assert!(plist_to_json(b"not a plist").is_none());
+        assert!(plist_to_json(b"<plist><dict><string>no key</string></dict></plist>").is_none());
     }
 
     #[test]
