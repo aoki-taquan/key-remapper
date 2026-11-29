@@ -34,7 +34,7 @@ jobs:
         run: |
           set -o pipefail
           if ! cargo test --locked 2>&1 | tee test.log; then
-            grep -E "panicked|FAILED|left:|right:|error" test.log | head -20 | while IFS= read -r l; do
+            grep -E -A2 "panicked" test.log | grep -v "^--$" | head -30 | while IFS= read -r l; do
               echo "::error title=cargo test::$l"
             done
             exit 1
