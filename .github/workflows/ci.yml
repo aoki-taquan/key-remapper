@@ -30,7 +30,15 @@ jobs:
       - name: clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: test
-        run: cargo test --locked
+        # 失敗した行を annotation にも出す (ログを開かなくても原因が分かるように)
+        run: |
+          set -o pipefail
+          if ! cargo test --locked 2>&1 | tee test.log; then
+            grep -E "panicked|FAILED|left:|right:|error" test.log | head -20 | while IFS= read -r l; do
+              echo "::error title=cargo test::$l"
+            done
+            exit 1
+          fi
       - name: build (release)
         run: cargo build --release --locked
       - name: smoke test

@@ -266,6 +266,15 @@ fn now_iso() -> String {
     )
 }
 
+/// `plutil -extract KEY xml1` の出力 (`<string>...</string>` など 1 つの値) から中身を取り出す
+fn plist_value(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let len = xml[start..].find(&format!("</{tag}>"))?;
+    let v = xml[start..start + len].trim();
+    Some(v.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+}
+
 fn extract(plist: &Path, key: &str, fmt: &str) -> Option<String> {
     let out = Command::new("/usr/bin/plutil")
         .args(["-extract", key, fmt, "-o", "-"])
@@ -299,7 +308,9 @@ fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Re
 fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, now: &str) -> Result<Profile, String> {
     let decoded = decoded.to_path_buf();
     let json = |k: &str| extract(&decoded, k, "json").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-    let name = extract(&decoded, "Name", "raw").unwrap_or_default();
+    // 1 つの値は json にできず、raw 形式の出し方は macOS の版で違うことがあるので、xml1 で取り出して読む
+    let scalar = |k: &str, tag: &str| extract(&decoded, k, "xml1").and_then(|x| plist_value(&x, tag));
+    let name = scalar("Name", "string").unwrap_or_default();
     let platforms = json("Platform").unwrap_or_default();
     if !platforms.as_array().is_some_and(|a| a.iter().any(|p| p == "OSX")) {
         return Err("macOS 用ではありません".into());
@@ -319,11 +330,11 @@ fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, 
     if ents.get(ENT_HID).and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("{ENT_HID} が含まれていません"));
     }
-    let expires = extract(&decoded, "ExpirationDate", "raw").unwrap_or_default();
+    let expires = scalar("ExpirationDate", "date").unwrap_or_default();
     if expires.as_str() <= now {
         return Err(format!("期限切れです ({expires})"));
     }
-    let all = extract(&decoded, "ProvisionsAllDevices", "raw").is_some_and(|v| v == "true");
+    let all = extract(&decoded, "ProvisionsAllDevices", "xml1").is_some_and(|x| x.contains("<true/>"));
     if !all {
         let devices = json("ProvisionedDevices").unwrap_or_default();
         let listed = device.is_some_and(|d| devices.as_array().is_some_and(|a| a.iter().any(|x| x == d)));
@@ -517,6 +528,13 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert_eq!(ids[0].hash, "0123456789ABCDEF0123456789ABCDEF01234567");
         assert_eq!(ids[1].name, "Developer ID Application: Someone (TEAM123456)");
+    }
+
+    #[test]
+    fn reads_plist_dates() {
+        let xml = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<date>2027-11-29T06:02:19Z</date>\n</plist>\n";
+        assert_eq!(plist_value(xml, "date").as_deref(), Some("2027-11-29T06:02:19Z"));
+        assert_eq!(plist_value("<plist><string>x</string></plist>", "date"), None);
     }
 
     #[test]
