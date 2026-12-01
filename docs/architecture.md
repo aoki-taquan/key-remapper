@@ -13,7 +13,7 @@ physical keyboard/mouse ─(seize)→ daemon (root) ─stdin→ helper (root, Co
 | Process | Runs as | Role |
 |---|---|---|
 | `daemon` | root (LaunchDaemon) | Seizes physical devices, runs the remapping engine, writes to the virtual devices, saves state |
-| `key-remapper-vhid` (helper) | root (child of the daemon) | Owns the CoreHID `HIDVirtualDevice`s and only forwards the reports it receives from the daemon |
+| `key-remapper-vhid` (helper) | root (child of the daemon); with `via=agent`, the user (child of the agent) | Owns the CoreHID `HIDVirtualDevice`s and only forwards the reports it receives from the daemon |
 | `agent` | the user (LaunchAgent) | Reports the frontmost app and input source, runs `shell:` / `open:` / `notify:` with user privileges, asks for Input Monitoring permission |
 | `standalone` | the user | No driver. Uses an event tap and `hidutil` |
 
@@ -25,7 +25,7 @@ The config file is read by a child process running with the user's privileges
 | Backend | Path |
 |---|---|
 | corehid (`via=daemon`) | The daemon spawns the helper directly and sends reports over a pipe |
-| corehid (`via=agent`) | For systems where root cannot create the virtual device: the agent spawns the helper and relays. The daemon switches to this after three consecutive direct-launch failures and retries the direct launch every five minutes |
+| corehid (`via=agent`) | Fallback for systems where root cannot create the virtual device: the agent spawns the helper and relays. Used whenever the daemon has no directly launched helper. The daemon keeps retrying the direct launch (every few seconds, then every five minutes after three consecutive failures) and switches back as soon as it succeeds |
 | vhid | The root-only socket of Karabiner-DriverKit-VirtualHIDDevice |
 
 ### Login window
@@ -36,13 +36,14 @@ The config file is read by a child process running with the user's privileges
 | Login window after logout / during user switching | Yes (vhid, or corehid with `via=daemon`) |
 | Lock screen after login | Yes |
 
-At the login window, app conditions (`when.app`) are not used and `shell:` etc. are not run.
+At the login window, app and input-source conditions never match and `shell:` etc. are not run.
 While another user is at the console (fast user switching), devices are not seized.
 
 ### Persistence
 
 - Autostart: LaunchDaemon / LaunchAgent (`RunAtLoad`). launchd restarts them if they exit
-  (except after the emergency exit `ctrl + space + esc`, which stays stopped until the next start)
+  (except after a clean exit such as the emergency exit `left_control + spacebar + escape`, which stays
+  stopped until the next boot / login or `key-remapper restart`)
 - State: toggled layers, variables, and pause are saved to `state.json` and restored
 - Config: managed in your dotfiles ([configuration.md](configuration.md))
 
@@ -52,7 +53,8 @@ While another user is at the console (fast user switching), devices are not seiz
   through a user process.
 - The daemon accepts input relaying, shell-execution requests, and frontmost-app updates only from
   programs with **its own code signature** (matching designated requirement, hardened runtime).
-  Other processes with the same uid can only query status, reload, and pause.
+  Other processes with the same uid can only query status, reload, pause, and resume; other users
+  (except root) are rejected.
 - The helper verifies its parent's signature (same team, identifier, hardened runtime) and refuses
   to start otherwise, so other programs cannot inject input through the virtual keyboard. The
   helper's location cannot be changed from the config.
@@ -61,7 +63,7 @@ While another user is at the console (fast user switching), devices are not seiz
 - The config is read with the user's privileges, not root (regular files only, up to 1 MiB, 5 s timeout).
 - During installation, writes under the home directory and signing happen with the user's
   privileges. Signed files are copied to a root-owned location and their signatures re-verified there.
-- Release artifacts are unsigned. No signing key is stored in CI or in the Nix store.
+- Release artifacts are only ad-hoc signed (no developer certificate). No signing key is stored in CI or in the Nix store.
 - The daemon log is root:admin 0640; the state file is root 0600.
 
 ## Limitations

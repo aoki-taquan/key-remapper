@@ -2,7 +2,7 @@
 
 English | [日本語](configuration.ja.md)
 
-The config is a single TOML file. key-remapper only reads it and never rewrites it. Saving the
+The config is a single TOML file. key-remapper never writes to it. Saving the
 file reloads it automatically; if it is broken, the previous config keeps running and you get a
 notification. Validate it with `key-remapper check`.
 
@@ -15,7 +15,7 @@ Examples:
 ```toml
 [settings]
 tapping_term_ms = 200        # tap/hold decision time
-quick_tap_ms = 150           # tap, then press again and hold within this time to keep the tap key held
+quick_tap_ms = 150           # tap, then re-press and hold within this time to hold the tap key (auto-repeat)
 combo_term_ms = 50           # max gap for keys to count as pressed together
 tap_dance_term_ms = 200
 alone_timeout_ms = 1000      # held longer than this, it is no longer "alone"
@@ -26,10 +26,10 @@ mouse_max_speed = 24.0
 mouse_accel_ms = 600
 scroll_interval_ms = 50
 emergency_exit = ["left_control", "spacebar", "escape"]   # [] disables it
-ignore_products = ["Karabiner", "key-remapper"]           # never touch devices whose product name contains these
+ignore_products = ["My Device"]                           # also never touch these (Karabiner / key-remapper are always ignored)
 restore_on_exit = true       # standalone: undo hidutil mappings on exit
 backend = "auto"             # auto / vhid / corehid
-# virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }
+# virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code: vhid only
 
 [devices.realforce]          # name a device (find the IDs with `key-remapper devices`)
 vendor_id = 0x0853
@@ -45,7 +45,9 @@ map = { caps_lock = "left_control" }
 [[mouse]]                    # for devices with pointing = true
 devices = ["trackball"]
 reverse_scroll = true
+# reverse_horizontal_scroll = true
 speed = 1.2
+# scroll_speed = 1.0
 
 [app_groups]
 terminals = ['^com\.mitchellh\.ghostty$']
@@ -63,10 +65,12 @@ from = "ctrl+a"              # listed modifiers are required; any other pressed 
 optional = ["shift"]         # modifiers that may also be pressed (carried to the output); "any" for all
 to = "cmd+left_arrow"
 when = { app = ["@terminals"], not_device = ["realforce"], layer = ["nav"], var = { mode = "1" }, input_source = ['Japanese'] }
+# condition keys: app / device / layer / var / input_source, each with a not_ form (not_app, not_device, ...)
 
 [[combo]]
 keys = ["j", "k"]
 to = "escape"
+# term_ms = 50              # override combo_term_ms for this combo
 
 [leader]
 "g s" = "shell:open -a 'GitHub Desktop'"
@@ -77,7 +81,8 @@ to = "escape"
 | Syntax | Meaning |
 |---|---|
 | `"a"` `"cmd+shift+a"` `"left_shift"` | A key (a modifier alone is fine) |
-| `"none"` / `"_"` | Do nothing / fall through to the layer below |
+| `"none"` | Disable the key |
+| `"_"` | Transparent: fall through to the layer below |
 | `["a", "b"]` | Send in order (macro) |
 | `"text:Hello"` | Type a string (US-layout ASCII) |
 | `"layer:X"` `"toggle:X"` `"oneshot:X"` `"to:X"` | Layers |
@@ -85,17 +90,24 @@ to = "escape"
 | `"mouse:up"` `"scroll:down"` `"button1"` | Mouse |
 | `"shell:..."` `"open:Slack"` `"notify:..."` `"reload"` | Side effects (open takes an app name, bundle id, or path) |
 | `"var:name=1"` `"var_toggle:name"` | Variables |
-| `{ tap = A, hold = B, mode = "timeout" }` | Tap/hold. mode: `timeout` / `hold_on_other_key_press` / `permissive_hold` |
-| `{ alone = A, hold = B, lazy = false }` | Alone key |
-| `{ tap_dance = [A, B, C] }` | Tap dance |
+| `{ tap = A, hold = B, mode = "timeout" }` | Tap/hold. mode: `timeout` / `hold_on_other_key_press` (alias `balanced_eager`) / `permissive_hold` (alias `balanced`). `timeout_ms` and `quick_tap_ms` override the global settings |
+| `{ alone = A, hold = B, lazy = false }` | Alone key. `timeout_ms` overrides `alone_timeout_ms` |
+| `{ tap_dance = [A, B, C] }` | Tap dance. `term_ms` overrides `tap_dance_term_ms` |
 
 List key names with `key-remapper keys` (the same names as Karabiner's key_code).
 
 ## Location and dotfiles
 
 Just put the file in place. The path is `$KEY_REMAPPER_CONFIG` → `$XDG_CONFIG_HOME/key-remapper/config.toml`
-→ `~/.config/key-remapper/config.toml`, in that order. Symlink swaps (such as Nix generation
-switches) are detected too.
+→ `~/.config/key-remapper/config.toml`, in that order (`$XDG_CONFIG_HOME` only if absolute). This applies to
+CLI commands; the installed daemon uses the path fixed at install time: `~/.config/key-remapper/config.toml`,
+or `install --config PATH`. Symlink swaps (such as Nix generation switches) are detected too.
+
+Notes:
+- Conditional layers later in the file take priority over earlier ones.
+- `app` / `input_source` values are unanchored regexes. Unset variables compare as `"0"`.
+- `layer` / `not_layer` can be used in rules and combos, not in a `[layers.X] when`.
+- `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
 
 ```sh
 ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml

@@ -1,5 +1,5 @@
 # key-remapper: every feature
-# Puts the same layout as a 40% split keyboard (40per_keyboard.txt) on a MacBook's built-in keyboard,
+# Puts the same layout as a 40% split keyboard on a MacBook's built-in keyboard,
 # and exercises the other features along the way.
 
 [settings]
@@ -160,7 +160,8 @@ s = "button3"
 
 [layers.game]
 when = { var = { game = "1" } }
-left_command = "left_command"   # in games, tapping alone does not switch to eisuu
+# in games, the ⌘ keys are plain ⌘ (no eisuu/kana on tap, no layer on hold)
+left_command = "left_command"
 right_command = "right_command"
 
 [layers.terminal]
@@ -172,8 +173,9 @@ f13 = "text:git status\n"
 # ---------------------------------------------------------------------------
 
 [[rule]]
-description = "ctrl+tab / ctrl+shift+tab switch tabs in browsers"
+description = "ctrl+j / ctrl+shift+j → next / previous tab (ctrl+tab / ctrl+shift+tab) in browsers"
 from = "ctrl+j"
+optional = ["shift"]
 to = "ctrl+tab"
 when = { app = ["@browsers"] }
 
@@ -214,4 +216,4 @@ when = { device = ["realforce"] }
 "c" = "open:Google Chrome"
 "g s" = "shell:open -a 'GitHub Desktop'"
 "r" = "reload"
-"d" = ["text:", "cmd+space"]
+"d" = ["cmd+space", "text:hello"]   # macro: open Spotlight, then type

@@ -10,8 +10,8 @@ TOML file and no GUI, and offers QMK / kanata-level features (layers, tap-hold, 
   keeps running (you get a notification).
 - It seizes the physical keyboards and emits through a virtual keyboard, so remapping works in
   password fields (Secure Input), at the login window, and can differ per keyboard.
-- No kernel extension, DriverKit driver or system extension: the virtual keyboard and pointing
-  device are created with CoreHID's `HIDVirtualDevice` (macOS 15+).
+- With the built-in corehid backend, no kernel extension, DriverKit driver or system extension is
+  needed: the virtual keyboard and pointing device are created with CoreHID's `HIDVirtualDevice` (macOS 15+).
 - Emergency exit: press `left_control + spacebar + escape` together to quit immediately (configurable).
 
 ## Features
@@ -65,11 +65,11 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
    sudo key-remapper install --sign     # vhid works without --sign; without a driver use install --standalone
    ```
 
-   Release builds are unsigned. `--sign` signs them with the certificate and provisioning profile
+   Release builds are only ad-hoc signed (no developer certificate). `--sign` signs them with the certificate and provisioning profile
    in that Mac's keychain before installing, so no signing key ever lives in CI.
 
 4. **Allow Input Monitoring and check**: approve the dialog. `key-remapper status` should show
-   `ready=true`, and the keyboards you remap should be `Seize opened=true`.
+   `ready=true`, and the keyboards you remap should be `Seize` … `opened=true`.
 
 If something goes wrong, press `left_control + spacebar + escape` together to quit immediately.
 See also [Troubleshooting](docs/install.md#troubleshooting).
@@ -91,9 +91,11 @@ See [docs/architecture.md](docs/architecture.md) for details.
 
 ## Security and privacy
 
-- Keystrokes are read only by the daemon and the helper (both root). They never pass through a
-  user process, are never logged (unless you explicitly enable debug logging), and are never sent
-  over the network. There is no network access, analytics, or telemetry.
+- With vhid or corehid `via=daemon`, keystrokes are handled only by the daemon and the helper (both
+  root) and never pass through a user process. (In the corehid `via=agent` fallback and in
+  standalone mode they are handled by processes running as you.) Keystrokes are never logged
+  (unless you explicitly enable debug logging) and never sent over the network. There is no
+  network access, analytics, or telemetry.
 - The helper verifies its parent's code signature (same team, identifier, hardened runtime) and
   refuses to start otherwise, so other programs cannot inject input through the virtual keyboard.
 - The daemon only accepts privileged requests from programs with its own code signature.
@@ -103,25 +105,28 @@ See [docs/architecture.md](docs/architecture.md) for details.
 
 ```
 check / devices / monitor / keys      validate the config, list devices, show key names as you press, list key names
-import-karabiner [PATH]               convert karabiner.json (default ~/.config/karabiner/karabiner.json)
+import-karabiner [PATH] [--profile NAME]
+                                      convert karabiner.json (default ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      control the running instance
-install [--sign] [--standalone] [--print]
+install [--sign [--identity X] [--profile P]] [--standalone] [--config PATH] [--print]
                                       register with launchd (--sign signs first; --print only prints the plists)
-uninstall / restart
+uninstall / restart / version / help
+-c, --config PATH                     use another config file
 ```
 
-Logs: `/Library/Logs/key-remapper/daemon.log` (readable by admins), `~/Library/Logs/key-remapper/agent.log`
+Logs: `/Library/Logs/key-remapper/daemon.log` (readable by admins), `~/Library/Logs/key-remapper/agent.log`,
+`~/Library/Logs/key-remapper/standalone.log`
 
 ## Development
 
 ```sh
 cargo test                  # engine timelines, config, report formats, IPC, signing, CLI
-make build helper           # the binary (ad-hoc signed) and the CoreHID helper (unsigned) in target/release
+make build helper           # the binary (ad-hoc signed) and the CoreHID helper (ad-hoc signed) in target/release
 sudo ./target/release/key-remapper install --sign
 ```
 
 CI (GitHub Actions) runs fmt / clippy / test / helper build / shellcheck.
-Pushing a `v*` tag creates a Release (unsigned).
+Pushing a `v*` tag creates a Release (ad-hoc signed only).
 
 ## License
 

@@ -18,7 +18,8 @@ key-remapper は物理キーボードを占有 (seize) して、変換したキ�
 (設定はそのまま使える)。
 
 > corehid の App ID (`com.a-taquan.key-remapper`) は作者のチームのもの。別のチームで使うには
-> `src/sign.rs` の `IDENTIFIER` と `corehid/Info.plist` を自分の App ID に変えてビルドする。
+> `com.a-taquan.key-remapper` をすべて自分の App ID に置き換えてビルドする (`src/sign.rs`、`src/install.rs`、
+> `corehid/Info.plist`、`corehid/main.swift`、ビルドスクリプト、`Makefile`、`release.yml`)。
 
 ## 2. 入れる
 
@@ -29,6 +30,7 @@ v=v0.3.0
 curl -LO https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz
 shasum -a 256 -c <(curl -sL https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz.sha256)
 tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
+export PATH="$PWD/bin:$PATH"   # 以下のコマンドはここの key-remapper を使う
 ```
 
 ブラウザでダウンロードした場合は quarantine 属性が付いて起動できないので外す:
@@ -79,7 +81,7 @@ key-remapper install --standalone   # ドライバなし
 初回は **入力監視 (Input Monitoring)** の許可が要る。登録の直後に agent がダイアログを出すので許可する。
 出ない場合は システム設定 > プライバシーとセキュリティ > 入力監視 の「+」から
 `/Library/Application Support/key-remapper/key-remapper` を追加する (⌘⇧G でパスを入力できる)。
-standalone はアクセシビリティの許可も要る。
+standalone はバイナリをその場所のまま動かす (動かさないこと) ので、そのパスに入力監視とアクセシビリティを許可する。
 
 ```sh
 key-remapper status
@@ -89,7 +91,7 @@ key-remapper status
 |---|---|
 | `version` | 入れた版 |
 | `output` | `corehid (via=daemon keyboard_ready=true ...)` または `vhid (...)`、`ready=true` |
-| `devices` | 変換したいキーボードが `Seize opened=true` |
+| `devices` | 変換したいキーボードが `Seize` … `opened=true` |
 
 仮想キーボードの準備ができるまで物理キーボードは占有しないので、途中で入力できなくなることはない。
 困ったら `left_control + spacebar + escape` の同時押しで即終了する (占有が解ける)。
@@ -101,14 +103,16 @@ key-remapper status
 3. CoreHID helper 用のプロビジョニングプロファイルを探す。探す場所:
    `~/Library/Developer/Xcode/UserData/Provisioning Profiles`、`~/Library/MobileDevice/Provisioning Profiles`、
    `~/.config/key-remapper/` (`--profile` で指定もできる)。
-   条件: App ID が `TEAM.com.a-taquan.key-remapper`、HID Virtual Device を含む、期限内、この Mac が登録されている
+   条件: macOS 用、App ID が `TEAM.com.a-taquan.key-remapper`、HID Virtual Device を含む、期限内、この Mac が
+   登録されている (または全デバイス用)。複数あれば期限が一番遅いものを使う
 4. helper にプロファイルを入れて entitlement 付きで署名し、起動できるか確かめる (`--probe`)
 5. `/Library/Application Support/key-remapper/` (root 所有) にコピーして、置いたものの署名を確かめ直す
 6. LaunchDaemon `com.a-taquan.key-remapper` (root) と LaunchAgent `com.a-taquan.key-remapper.agent` (ユーザー) を登録
 
 署名はユーザーの権限で一時ディレクトリの中で行う (root はユーザーのキーチェーンを触らない)。
 署名が終わったら一時ディレクトリを root の物にしてからコピーするので、途中で差し替えられない。
-プロファイルが見つからなければ helper は入れずに続ける (vhid があればそちらを使う)。
+自動で探してプロファイルが見つからなければ helper は入れずに続ける (vhid があればそちらを使う)。
+`--profile` で指定したものが使えない場合は中止する。
 初回はキーチェーンの利用許可を求められるので「常に許可」を選ぶ。
 
 ## 新しい Mac で corehid を使う準備
@@ -146,7 +150,7 @@ Mac ごと:
 sudo key-remapper uninstall    # launchd の登録、/Library/Application Support/key-remapper (状態を含む) を消す
 ```
 
-設定 (`~/.config/key-remapper/`) とログ (`/Library/Logs/key-remapper/`、`~/Library/Logs/key-remapper/`) は残る。
+設定 (`~/.config/key-remapper/`) とログ (`/Library/Logs/key-remapper/`、`~/Library/Logs/key-remapper/`) は残る。standalone の状態 (`~/Library/Application Support/key-remapper/`) も残る。
 入力監視の一覧からは手で外す。
 
 ## 困ったとき
@@ -154,10 +158,10 @@ sudo key-remapper uninstall    # launchd の登録、/Library/Application Suppor
 | 症状 | 確かめること |
 |---|---|
 | `status` が接続できない | `sudo launchctl print system/com.a-taquan.key-remapper`、`/Library/Logs/key-remapper/daemon.log` |
-| `ready=false` のまま | corehid: daemon.log の `corehid helper:` の行。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
+| `ready=false` のまま | corehid: daemon.log の `corehid:` / `corehid helper` の行 (`via=agent` のときは agent.log)。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
 | `opened=false` | 入力監視の許可。許可すると自動で開き直す |
 | キーが変換されない | `key-remapper check` で設定のエラー、`key-remapper monitor` で実際に届いているキー名 |
-| `via=agent` になる | root から仮想デバイスを作れない環境。動作はするが、ログイン画面では変換しない |
+| `via=agent` で `ready=true` になる | root から仮想デバイスを作れない環境。動作はするが、ログイン画面では変換しない |
 | 入力できなくなった | `left_control + spacebar + escape`。それでもだめなら別のキーボードか SSH から `sudo launchctl bootout system/com.a-taquan.key-remapper` |
 
 `KEY_REMAPPER_LOG=debug` を付けて起動すると押したキーをすべてログに書く (パスワードも含む)。

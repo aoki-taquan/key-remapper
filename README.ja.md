@@ -9,6 +9,8 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 - 保存すると自動で再読み込み。壊れた設定は弾いて前の設定のまま動き続ける (通知で知らせる)
 - 物理キーボードを占有 (seize) して仮想キーボードに出力するので、パスワード入力欄
   (Secure Input) でも効き、キーボードごとに別の設定にできる
+- 自作の corehid 方式なら、カーネル拡張・DriverKit ドライバ・システム拡張は不要。仮想キーボード/マウスは
+  CoreHID の `HIDVirtualDevice` で作る (macOS 15 以降)
 - 非常口: `left_control + spacebar + escape` 同時押しで即終了 (設定で変更可)
 
 ## 機能
@@ -61,44 +63,72 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
    sudo key-remapper install --sign     # vhid だけなら --sign なしでもよい。ドライバなしは install --standalone
    ```
 
-   配布物は署名していない。`--sign` がその Mac のキーチェーンの証明書とプロファイルで署名してから入れる
+   配布物はアドホック署名だけ (開発者の証明書では署名していない)。`--sign` がその Mac のキーチェーンの証明書とプロファイルで署名してから入れる
    (署名用の秘密鍵を CI に置かないため)。
 
 4. **入力監視を許可して確かめる**: ダイアログが出たら許可する。`key-remapper status` で
-   `ready=true` と、変換したいキーボードが `Seize opened=true` になっていれば動いている
+   `ready=true` と、変換したいキーボードが `Seize` … `opened=true` になっていれば動いている
 
 困ったら `left_control + spacebar + escape` の同時押しで即終了する。ほかは [困ったとき](docs/install.ja.md#困ったとき)。
+
+## 仕組み
+
+```
+物理キーボード/マウス ─(占有)→ daemon (root) ─stdin→ helper (root、CoreHID の仮想キーボード/マウス) ─→ macOS
+                                 ↑ 最前面アプリ・入力ソース     ↓ shell: open: notify: の実行依頼
+                            agent (ユーザーのセッション) ←──────┘
+```
+
+- root の LaunchDaemon が物理デバイスを占有して変換し、`HIDVirtualDevice` を持つ小さな署名済み helper に
+  HID レポートを渡す
+- ユーザーごとの LaunchAgent が最前面アプリと入力ソースを daemon に知らせ、`shell:` / `open:` / `notify:`
+  をユーザーの権限で実行する
+
+詳しくは [docs/architecture.ja.md](docs/architecture.ja.md)。
+
+## セキュリティとプライバシー
+
+- vhid と corehid (`via=daemon`) では、キー入力を扱うのは daemon と helper (どちらも root) だけで、ユーザーの
+  プロセスを通らない (corehid の `via=agent` と standalone では、あなたの権限のプロセスが扱う)。
+  ログにも書かず (デバッグログを明示的に有効にしたときを除く)、ネットワークにも送らない。通信・解析・テレメトリはない
+- helper は親プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめ、一致しなければ起動しない。
+  ほかのプログラムが仮想キーボード経由で入力を注入することはできない
+- daemon は、自分と同じ署名のプログラムからしか特権的な依頼を受け付けない
+- [PRIVACY.ja.md](PRIVACY.ja.md) を参照
 
 ## コマンド
 
 ```
 check / devices / monitor / keys      設定の検証、デバイス一覧、押したキーの名前、キー名一覧
-import-karabiner [PATH]               karabiner.json を変換 (既定 ~/.config/karabiner/karabiner.json)
+import-karabiner [PATH] [--profile NAME]
+                                      karabiner.json を変換 (既定 ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      動作中のものを操作
-install [--sign] [--standalone] [--print]
+install [--sign [--identity X] [--profile P]] [--standalone] [--config PATH] [--print]
                                       launchd に登録 (--sign は署名してから。--print は plist を表示するだけ)
-uninstall / restart
+uninstall / restart / version / help
+-c, --config PATH                     別の設定ファイルを使う
 ```
 
-ログ: `/Library/Logs/key-remapper/daemon.log` (admin だけが読める)、`~/Library/Logs/key-remapper/agent.log`
+ログ: `/Library/Logs/key-remapper/daemon.log` (admin だけが読める)、`~/Library/Logs/key-remapper/agent.log`、
+`~/Library/Logs/key-remapper/standalone.log`
 
 ## ドキュメント
 
 - [docs/install.ja.md](docs/install.ja.md) — インストール、新しい Mac の準備、アップデート、アンインストール、困ったとき
 - [docs/configuration.ja.md](docs/configuration.ja.md) — 設定リファレンス、dotfiles との組み合わせ
 - [docs/architecture.ja.md](docs/architecture.ja.md) — 仕組み、ログイン画面、永続化、セキュリティ、制約、ソースの構成
-- [PRIVACY.md](PRIVACY.md)
+- [PRIVACY.ja.md](PRIVACY.ja.md)
 
 ## 開発
 
 ```sh
 cargo test                  # エンジンのタイムライン、設定、出力のレポート形式、IPC、署名まわり、CLI
-make build helper           # 本体 (アドホック署名) と CoreHID helper (署名なし) を target/release に作る
+make build helper           # 本体 (アドホック署名) と CoreHID helper (アドホック署名) を target/release に作る
 sudo ./target/release/key-remapper install --sign
 ```
 
 CI (GitHub Actions) は fmt / clippy / test / helper のビルド / shellcheck を回す。
-`v*` のタグを push すると Release を作る (署名なし)。
+`v*` のタグを push すると Release を作る (アドホック署名だけ)。
 
 ## ライセンス
 

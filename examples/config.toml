@@ -1,7 +1,8 @@
 # key-remapper example config: the author's Karabiner-Elements config ported as-is
 # Location: ~/.config/key-remapper/config.toml (a symlink from your dotfiles is fine)
 # Saving reloads it automatically. Validate with `key-remapper check`.
-# Key names match Karabiner-Elements' key_code (aliases: cmd / esc / space / eisuu / kana, etc.).
+# Key names match Karabiner-Elements' key_code (aliases: left_cmd / esc / space / eisuu / kana, etc.;
+# cmd / ctrl / opt / shift are modifier shorthands inside actions such as "cmd+c").
 # See examples/full.toml for every feature.
 
 # ---------------------------------------------------------------------------
@@ -59,7 +60,7 @@ button4 = "cmd+open_bracket"
 button5 = "cmd+close_bracket"
 
 # ---------------------------------------------------------------------------
-# Rules (modifier-aware substitution, with conditions)
+# Rules (modifier-aware substitution, with conditions) and the app groups they use
 # ---------------------------------------------------------------------------
 
 [app_groups]

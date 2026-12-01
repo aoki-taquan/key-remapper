@@ -768,10 +768,16 @@ pub fn parse(text: &str) -> Result<Config> {
                 keys::lookup("escape").unwrap(),
             ],
         },
-        ignore_products: rs
-            .ignore_products
-            .clone()
-            .unwrap_or_else(|| vec!["Karabiner".into(), "key-remapper".into()]),
+        // Our own virtual devices and Karabiner's are always ignored; the setting only adds to the list
+        ignore_products: {
+            let mut v: Vec<String> = vec!["Karabiner".into(), "key-remapper".into()];
+            for p in rs.ignore_products.iter().flatten() {
+                if !v.contains(p) {
+                    v.push(p.clone());
+                }
+            }
+            v
+        },
         restore_on_exit: rs.restore_on_exit.unwrap_or(true),
         backend: match rs.backend.as_deref().unwrap_or("auto") {
             "auto" => BackendKind::Auto,
@@ -874,6 +880,13 @@ pub fn parse(text: &str) -> Result<Config> {
         let c = format!("[layers.{name}]");
         if idx == 0 && rl.when.is_some() {
             bail!("{c}: the base layer cannot have when");
+        }
+        if let Some(w) = &rl.when
+            && (!w.layer.is_empty() || !w.not_layer.is_empty())
+        {
+            bail!(
+                "{c}: when.layer / when.not_layer cannot be used in a layer condition (use them in rules and combos)"
+            );
         }
         layers[idx].when = rl.when.as_ref().map(|w| ctx.cond(w, &c)).transpose()?;
         layers[idx].opaque = match rl.default.as_deref() {
@@ -1304,5 +1317,17 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "should fail: {bad}");
         }
+    }
+
+    #[test]
+    fn ignore_products_extends_the_builtin_list() {
+        let c = parse("[settings]\nignore_products = [\"Foo\", \"Karabiner\"]\n").unwrap();
+        assert_eq!(c.settings.ignore_products, vec!["Karabiner", "key-remapper", "Foo"]);
+    }
+
+    #[test]
+    fn layer_conditions_cannot_depend_on_layers() {
+        let e = parse("[layers.a]\nwhen = { layer = [\"b\"] }\n[layers.b]\n").unwrap_err();
+        assert!(format!("{e:#}").contains("when.layer"), "{e:#}");
     }
 }
