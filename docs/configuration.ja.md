@@ -100,29 +100,23 @@ to = "escape"
 設定ファイルを置くだけ。パスは `$KEY_REMAPPER_CONFIG` → `$XDG_CONFIG_HOME/key-remapper/config.toml`
 → `~/.config/key-remapper/config.toml` の順 (`$XDG_CONFIG_HOME` は絶対パスのときだけ)。これは CLI の場合で、
 登録した daemon はインストール時に決めたパス (`~/.config/key-remapper/config.toml`、または `install --config PATH`) を使う。
-symlink の張り替え (Nix の世代切り替えなど) も検知する。
 
-補足:
-- 条件付きレイヤーは、ファイルの後ろにあるものほど優先される
-- `app` / `input_source` は前後を固定しない正規表現。未設定の変数は `"0"` として比べる
-- `layer` / `not_layer` は rule と combo で使える (`[layers.X] when` では使えない)
-- `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
+dotfiles の管理方法は問わない (ただの symlink、GNU Stow、chezmoi など)。保存するだけで反映され、
+symlink を別のファイルに張り替えても検知する。
 
 ```sh
 ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml
 ```
 
-home-manager なら、作業ツリーを直接指しておくと保存するだけで反映される (darwin-rebuild 不要):
-
-```nix
-xdg.configFile."key-remapper/config.toml".source =
-  config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/dotfiles/files/config/key-remapper/config.toml";
-```
-
-store に固めたい場合は `.source = ./config.toml;` でもよい (世代を切り替えると自動で読み直す)。
-
 launchd の plist も dotfiles で管理したい場合は `key-remapper install --print` の出力を使う
 (daemon が動かすバイナリは root 所有の場所に置く必要があるので、配置は `install` に任せる)。
+
+## 補足
+
+- 条件付きレイヤーは、ファイルの後ろにあるものほど優先される
+- `app` / `input_source` は前後を固定しない正規表現。未設定の変数は `"0"` として比べる
+- `layer` / `not_layer` は rule と combo で使える (`[layers.X] when` では使えない)
+- `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
 
 ## 状態の保存
 

@@ -63,7 +63,7 @@ While another user is at the console (fast user switching), devices are not seiz
 - The config is read with the user's privileges, not root (regular files only, up to 1 MiB, 5 s timeout).
 - During installation, writes under the home directory and signing happen with the user's
   privileges. Signed files are copied to a root-owned location and their signatures re-verified there.
-- Release artifacts are only ad-hoc signed (no developer certificate). No signing key is stored in CI or in the Nix store.
+- Release artifacts are only ad-hoc signed (no developer certificate). No signing key is stored in CI or in any build artifact.
 - The daemon log is root:admin 0640; the state file is root 0600.
 
 ## Limitations
@@ -88,4 +88,3 @@ While another user is at the console (fast user switching), devices are not seiz
 - `src/install.rs` `src/sign.rs` — launchd registration and per-Mac signing
 - `src/import.rs` — Karabiner config conversion
 - `corehid/` — the CoreHID virtual-device helper (Swift; `build-helper.sh` builds it with swiftc only)
-- `nix/` `flake.nix` — Nix packaging

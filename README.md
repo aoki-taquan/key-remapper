@@ -54,7 +54,7 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
    | standalone | Nothing (no per-keyboard conditions, media keys, or Secure Input support) |
 
 2. **Install**: the tarball from [Releases](https://github.com/aoki-taquan/key-remapper/releases)
-   (no Rust needed), the Nix flake (`github:aoki-taquan/key-remapper`), or `make install` from source.
+   (no Rust needed), or `make install` from source.
 
 3. **Put a config in place and register** (quit Karabiner-Elements first)
 

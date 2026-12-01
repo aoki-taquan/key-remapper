@@ -52,7 +52,7 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
    | standalone | なし (キーボードごとの条件・メディアキー・Secure Input 中は使えない) |
 
 2. **入れる**: [Release](https://github.com/aoki-taquan/key-remapper/releases) の tarball (Rust 不要)、
-   Nix の flake (`github:aoki-taquan/key-remapper`)、またはソースから `make install`
+   またはソースから `make install`
 
 3. **設定を置いて登録する** (Karabiner-Elements は終了しておく)
 

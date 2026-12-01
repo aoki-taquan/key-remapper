@@ -1,8 +1,8 @@
 //! Signing at install time (`sudo key-remapper install --sign`).
 //!
-//! Release artifacts (GitHub Release / Nix) are not signed. On each Mac, the binaries are signed
+//! Release artifacts are not signed with a developer certificate. On each Mac, the binaries are signed
 //! with a certificate from that Mac's keychain and a provisioning profile that includes that Mac,
-//! then installed. This way the signing private key never has to live in CI or the Nix store.
+//! then installed. This way the signing private key never has to live in CI or in a build artifact.
 //!
 //! The keychain and profiles belong to the user, so signing is done inside a temporary directory
 //! by a child process running with the user's privileges (`key-remapper __sign`). Root then copies
@@ -517,7 +517,7 @@ pub fn sign_into(
 
     let out_bin = out.join("key-remapper");
     std::fs::copy(bin, &out_bin).with_context(|| format!("cannot copy {}", bin.display()))?;
-    // Copies from the Nix store etc. are read-only, so make it writable before signing
+    // Copies from read-only locations (package managers etc.) stay read-only, so make them writable before signing
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&out_bin, std::fs::Permissions::from_mode(0o755))?;
@@ -566,7 +566,7 @@ pub fn sign_into(
     Ok(())
 }
 
-/// The source helper to install: next to the executable, or in `../libexec/key-remapper/` (Nix etc.)
+/// The source helper to install: next to the executable, or in `../libexec/key-remapper/` (the Release layout)
 pub fn find_source_helper(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     [
@@ -847,10 +847,10 @@ mod tests {
         let bin = dir.join("bin/key-remapper");
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         assert_eq!(find_source_helper(&bin), None);
-        let nix = script(&dir.join("libexec/key-remapper"), HELPER_APP, "exit 0");
+        let libexec = script(&dir.join("libexec/key-remapper"), HELPER_APP, "exit 0");
         assert_eq!(
             find_source_helper(&bin).map(|p| p.canonicalize().unwrap()),
-            Some(nix.canonicalize().unwrap())
+            Some(libexec.canonicalize().unwrap())
         );
         // Prefer the one next to the binary if present
         let side = script(&dir.join("bin"), HELPER_APP, "exit 0");

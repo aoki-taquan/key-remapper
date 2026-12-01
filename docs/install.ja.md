@@ -36,23 +36,6 @@ export PATH="$PWD/bin:$PATH"   # 以下のコマンドはここの key-remapper 
 ブラウザでダウンロードした場合は quarantine 属性が付いて起動できないので外す:
 `xattr -dr com.apple.quarantine key-remapper-$v-macos-universal`
 
-### Nix
-
-```nix
-# flake.nix の inputs
-key-remapper.url = "github:aoki-taquan/key-remapper";
-# nix-darwin
-environment.systemPackages = [ inputs.key-remapper.packages.${pkgs.system}.default ];
-```
-
-| package | 中身 |
-|---|---|
-| `default` / `key-remapper` | Release の配布物を包んだもの (ビルドしない。CoreHID helper 入り)。`nix/release.json` の hash が未設定の間は `default` = `key-remapper-src` |
-| `key-remapper-src` | ソースからビルド (Rust は Nix が用意する。helper なし) |
-
-キーチェーンを使う署名を activation で root として動かすのは不安定なので、登録 (次の 3.) は
-入れた / 上げたあとに手で一度だけ行う。store の中身は変えない (署名済みのコピーを root 所有の場所に置く)。
-
 ### ソースから
 
 ```sh
@@ -140,7 +123,7 @@ Mac ごと:
 
 ## アップデート
 
-新しい版を取ってきて (または `nix flake update` / `git pull && make install`)、もう一度
+新しい版を取ってきて (または `git pull && make install`)、もう一度
 `sudo key-remapper install --sign` を実行する。同じ証明書で署名する限り入力監視の許可はそのまま。
 `key-remapper status` の `version` が、動いているものとコマンドの版が違えば知らせる。
 

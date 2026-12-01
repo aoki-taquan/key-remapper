@@ -36,24 +36,6 @@ export PATH="$PWD/bin:$PATH"   # the commands below use key-remapper from here
 If you downloaded it with a browser, it carries the quarantine attribute and will not launch. Remove it:
 `xattr -dr com.apple.quarantine key-remapper-$v-macos-universal`
 
-### Nix
-
-```nix
-# flake.nix inputs
-key-remapper.url = "github:aoki-taquan/key-remapper";
-# nix-darwin
-environment.systemPackages = [ inputs.key-remapper.packages.${pkgs.system}.default ];
-```
-
-| Package | Contents |
-|---|---|
-| `default` / `key-remapper` | Wraps the Release artifact (no build; includes the CoreHID helper). While `nix/release.json` has no hash, `default` = `key-remapper-src` |
-| `key-remapper-src` | Built from source (Nix provides Rust; no helper) |
-
-Signing with the keychain as root during activation is unreliable, so do the registration
-(step 3) once by hand after installing or upgrading. The store is never modified (a signed copy
-is placed in a root-owned location).
-
 ### From source
 
 ```sh
@@ -147,7 +129,7 @@ and notarized can be distributed, and steps 2–4 are no longer needed.
 
 ## Upgrading
 
-Get the new version (or `nix flake update` / `git pull && make install`) and run
+Get the new version (or `git pull && make install`) and run
 `sudo key-remapper install --sign` again. As long as you sign with the same certificate, the
 Input Monitoring permission is kept. `key-remapper status` tells you when the running version
 differs from the command's version.

@@ -101,29 +101,24 @@ List key names with `key-remapper keys` (the same names as Karabiner's key_code)
 Just put the file in place. The path is `$KEY_REMAPPER_CONFIG` → `$XDG_CONFIG_HOME/key-remapper/config.toml`
 → `~/.config/key-remapper/config.toml`, in that order (`$XDG_CONFIG_HOME` only if absolute). This applies to
 CLI commands; the installed daemon uses the path fixed at install time: `~/.config/key-remapper/config.toml`,
-or `install --config PATH`. Symlink swaps (such as Nix generation switches) are detected too.
+or `install --config PATH`.
 
-Notes:
-- Conditional layers later in the file take priority over earlier ones.
-- `app` / `input_source` values are unanchored regexes. Unset variables compare as `"0"`.
-- `layer` / `not_layer` can be used in rules and combos, not in a `[layers.X] when`.
-- `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
+Any dotfiles manager works (plain symlinks, GNU Stow, chezmoi, …). Saving the file is enough, and
+swapping the symlink to point at another file is detected too.
 
 ```sh
 ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml
 ```
 
-With home-manager, pointing straight at the working tree makes saving enough (no darwin-rebuild):
-
-```nix
-xdg.configFile."key-remapper/config.toml".source =
-  config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/dotfiles/files/config/key-remapper/config.toml";
-```
-
-To pin it in the store, `.source = ./config.toml;` also works (switching generations reloads it automatically).
-
 If you also want the launchd plists in your dotfiles, use the output of `key-remapper install --print`
 (the binary the daemon runs must live in a root-owned location, so leave placing it to `install`).
+
+## Notes
+
+- Conditional layers later in the file take priority over earlier ones.
+- `app` / `input_source` values are unanchored regexes. Unset variables compare as `"0"`.
+- `layer` / `not_layer` can be used in rules and combos, not in a `[layers.X] when`.
+- `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
 
 ## Saved state
 

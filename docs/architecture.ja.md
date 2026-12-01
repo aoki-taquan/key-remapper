@@ -58,7 +58,7 @@
 - 設定ファイルは root ではなくユーザーの権限で読む (通常のファイルのみ、1 MiB まで、5 秒で打ち切り)
 - インストール時、ホームディレクトリ以下への書き込みと署名はユーザーの権限で行う。署名済みのものは
   root 所有の場所にコピーしてから署名を確かめ直す
-- 配布物はアドホック署名だけ (開発者の証明書では署名しない)。署名用の秘密鍵を CI にも Nix の store にも置かない
+- 配布物はアドホック署名だけ (開発者の証明書では署名しない)。署名用の秘密鍵を CI にも配布物にも置かない
 - daemon のログは root:admin 0640、状態ファイルは root 0600
 
 ## 制約
@@ -82,4 +82,3 @@
 - `src/install.rs` `src/sign.rs` — launchd への登録と、各 Mac での署名
 - `src/import.rs` — Karabiner の設定の変換
 - `corehid/` — CoreHID の仮想デバイス helper (Swift。`build-helper.sh` は swiftc だけでビルドする)
-- `nix/` `flake.nix` — Nix のパッケージ
