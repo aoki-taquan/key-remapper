@@ -1,12 +1,12 @@
-//! インストール時の署名 (`sudo key-remapper install --sign`)。
+//! Signing at install time (`sudo key-remapper install --sign`).
 //!
-//! 配布物 (GitHub Release / Nix) は署名していない。各 Mac で、その Mac のキーチェーンにある
-//! 証明書と、その Mac を含むプロビジョニングプロファイルで署名してからインストールする。
-//! こうすると署名用の秘密鍵を CI や Nix の store に置かずに済む。
+//! Release artifacts (GitHub Release / Nix) are not signed. On each Mac, the binaries are signed
+//! with a certificate from that Mac's keychain and a provisioning profile that includes that Mac,
+//! then installed. This way the signing private key never has to live in CI or the Nix store.
 //!
-//! キーチェーンとプロファイルはユーザーのものなので、署名はユーザーの権限で動かした子プロセス
-//! (`key-remapper __sign`) が一時ディレクトリの中で行う。root はそれを root 所有の場所に
-//! コピーしたあとで、署名を確かめ直す。
+//! The keychain and profiles belong to the user, so signing is done inside a temporary directory
+//! by a child process running with the user's privileges (`key-remapper __sign`). Root then copies
+//! the result to a root-owned location and verifies the signature again.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -18,7 +18,7 @@ pub const HELPER_APP: &str = "key-remapper-vhid.app";
 const ENT_HID: &str = "com.apple.developer.hid.virtual.device";
 
 fn run(cmd: &mut Command) -> Result<std::process::Output> {
-    let out = cmd.output().with_context(|| format!("{cmd:?} を実行できません"))?;
+    let out = cmd.output().with_context(|| format!("cannot run {cmd:?}"))?;
     Ok(out)
 }
 
@@ -26,7 +26,7 @@ fn run_ok(cmd: &mut Command) -> Result<String> {
     let out = run(cmd)?;
     if !out.status.success() {
         bail!(
-            "{:?} が失敗しました: {}",
+            "{:?} failed: {}",
             cmd.get_program(),
             String::from_utf8_lossy(&out.stderr).trim()
         );
@@ -34,7 +34,7 @@ fn run_ok(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-// ---- 署名の情報 ------------------------------------------------------------------------
+// ---- Signature information -------------------------------------------------------------
 
 #[derive(Debug, Default, Clone)]
 pub struct CodeInfo {
@@ -44,7 +44,7 @@ pub struct CodeInfo {
     pub adhoc: bool,
 }
 
-/// `codesign -dv` の出力から必要なところだけ読む
+/// Read only the fields we need from `codesign -dv` output
 pub fn code_info(path: &Path) -> Option<CodeInfo> {
     let out = Command::new("/usr/bin/codesign").arg("-dv").arg(path).output().ok()?;
     if !out.status.success() {
@@ -74,8 +74,8 @@ fn entitlements_json(path: &Path) -> Option<serde_json::Value> {
     plist_to_json(&out.stdout)
 }
 
-/// XML の plist を JSON の値にする (プロファイルや entitlements に出てくる範囲: dict / array / string /
-/// true / false / integer / real / date)。plutil の json 出力は macOS の版で扱える範囲が違うので自前で読む
+/// Convert an XML plist to a JSON value (covering what appears in profiles and entitlements: dict / array /
+/// string / true / false / integer / real / date). plutil's json output varies across macOS versions, so we parse it ourselves
 fn plist_to_json(xml: &[u8]) -> Option<serde_json::Value> {
     let text = std::str::from_utf8(xml).ok()?;
     let body = &text[text.find("<plist")?..];
@@ -89,7 +89,7 @@ struct PlistParser<'a> {
 }
 
 impl PlistParser<'_> {
-    /// 次のタグ (`<name>` / `</name>` / `<name/>`) を読む。(名前, 閉じタグか, 空要素か)
+    /// Read the next tag (`<name>` / `</name>` / `<name/>`). Returns (name, is closing tag, is empty element)
     fn tag(&mut self) -> Option<(String, bool, bool)> {
         let start = self.s.find('<')?;
         let end = self.s[start..].find('>')? + start;
@@ -165,8 +165,8 @@ impl PlistParser<'_> {
     }
 }
 
-/// helper を起動だけしてみる (`--probe`)。プロファイル・証明書・entitlement が合わないと
-/// macOS がその場で強制終了するので、ここで分かる
+/// Just try launching the helper (`--probe`). If the profile, certificate, or entitlement doesn't match,
+/// macOS kills it immediately, so this detects it
 pub fn probe_helper(app: &Path) -> Result<()> {
     let exe = app.join("Contents/MacOS/key-remapper-vhid");
     let out = Command::new(&exe)
@@ -174,19 +174,19 @@ pub fn probe_helper(app: &Path) -> Result<()> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .with_context(|| format!("{} を起動できません", exe.display()))?;
+        .with_context(|| format!("cannot launch {}", exe.display()))?;
     use std::os::unix::process::ExitStatusExt;
     match (out.status.code(), out.status.signal()) {
-        // 1 = --probe を知らない古い helper が、親の確認で止まった (起動自体はできている)
+        // 1 = an older helper that doesn't know --probe stopped at its parent check (it did launch)
         (Some(0 | 1), _) => Ok(()),
         (_, Some(sig)) => bail!(
-            "helper が macOS に止められました (signal {sig})。プロビジョニングプロファイルにこの Mac か証明書が含まれていない、\n  または helper が署名されていない可能性があります (`sudo key-remapper install --sign`)"
+            "the helper was killed by macOS (signal {sig}). The provisioning profile may not include this Mac or the certificate,\n  or the helper may not be signed (`sudo key-remapper install --sign`)"
         ),
-        (code, _) => bail!("helper の起動確認に失敗しました (exit {code:?})"),
+        (code, _) => bail!("helper launch check failed (exit {code:?})"),
     }
 }
 
-/// 署名が正しく、チームの証明書で hardened runtime 付きに署名されているか
+/// Whether the signature is valid and made with a team certificate, with the hardened runtime
 pub fn verify_strict(path: &Path) -> bool {
     let ok = Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict"])
@@ -198,16 +198,16 @@ pub fn verify_strict(path: &Path) -> bool {
         .is_some_and(|i| i.runtime && !i.adhoc && i.team.is_some() && i.identifier.as_deref() == Some(IDENTIFIER))
 }
 
-/// インストール済みのものを確かめる。helper を使えないなら理由を返す
+/// Check what was installed. Returns the reason if the helper cannot be used
 pub fn check_installed(bin: &Path, helper: Option<&Path>) -> Result<Option<String>> {
-    let b = code_info(bin).context("key-remapper の署名を読めません")?;
+    let b = code_info(bin).context("cannot read the key-remapper signature")?;
     if !b.runtime {
         eprintln!(
-            "警告: key-remapper が hardened runtime 付きで署名されていません。agent と通信できません (--sign を付けてください)"
+            "warning: key-remapper is not signed with the hardened runtime, so it cannot communicate with the agent (use --sign)"
         );
     }
     if b.identifier.as_deref() != Some(IDENTIFIER) {
-        eprintln!("警告: key-remapper の署名の identifier が {IDENTIFIER} ではありません");
+        eprintln!("warning: the key-remapper signature identifier is not {IDENTIFIER}");
     }
     let Some(helper) = helper else { return Ok(None) };
     let h = code_info(helper).unwrap_or_default();
@@ -218,20 +218,20 @@ pub fn check_installed(bin: &Path, helper: Option<&Path>) -> Result<Option<Strin
         .status()
         .is_ok_and(|s| s.success());
     if !valid {
-        return Ok(Some("helper の署名が正しくありません".into()));
+        return Ok(Some("the helper signature is invalid".into()));
     }
     if h.team.is_none() {
-        return Ok(Some("helper がチームの証明書で署名されていません".into()));
+        return Ok(Some("the helper is not signed with a team certificate".into()));
     }
     if h.team != b.team {
         return Ok(Some(format!(
-            "helper (チーム {:?}) と key-remapper (チーム {:?}) の署名が一致しません。helper は親を信用しません",
+            "the signatures of the helper (team {:?}) and key-remapper (team {:?}) do not match; the helper will not trust its parent",
             h.team, b.team
         )));
     }
     let has_ent = entitlements_json(helper).is_some_and(|e| e.get(ENT_HID).and_then(|v| v.as_bool()) == Some(true));
     if !has_ent {
-        return Ok(Some(format!("helper の署名に {ENT_HID} が入っていません")));
+        return Ok(Some(format!("the helper signature does not include {ENT_HID}")));
     }
     if let Err(e) = probe_helper(helper) {
         return Ok(Some(format!("{e:#}")));
@@ -239,7 +239,7 @@ pub fn check_installed(bin: &Path, helper: Option<&Path>) -> Result<Option<Strin
     Ok(None)
 }
 
-// ---- 証明書 ------------------------------------------------------------------------------
+// ---- Certificates ------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Identity {
@@ -247,7 +247,7 @@ pub struct Identity {
     pub name: String,
 }
 
-/// `security find-identity -v -p codesigning` の行: `  1) HASH "NAME"`
+/// A line of `security find-identity -v -p codesigning`: `  1) HASH "NAME"`
 fn parse_identities(text: &str) -> Vec<Identity> {
     text.lines()
         .filter_map(|l| {
@@ -262,7 +262,7 @@ fn parse_identities(text: &str) -> Vec<Identity> {
         .collect()
 }
 
-/// 使う証明書を決める。指定 (ハッシュか名前の一部) が無ければ Apple Development → Developer ID の順
+/// Choose the certificate. Without an explicit choice (hash or part of the name), prefer Apple Development, then Developer ID
 fn resolve_identity(want: Option<&str>) -> Result<Identity> {
     let text = run_ok(Command::new("/usr/bin/security").args(["find-identity", "-v", "-p", "codesigning"]))?;
     let ids = parse_identities(&text);
@@ -271,18 +271,18 @@ fn resolve_identity(want: Option<&str>) -> Result<Identity> {
             .into_iter()
             .find(|i| i.hash.eq_ignore_ascii_case(w) || i.name.contains(w))
             .with_context(|| {
-                format!("証明書 {w:?} がキーチェーンにありません (`security find-identity -v -p codesigning`)")
+                format!("certificate {w:?} not found in the keychain (`security find-identity -v -p codesigning`)")
             });
     }
     ["Apple Development:", "Developer ID Application:"]
         .iter()
         .find_map(|p| ids.iter().find(|i| i.name.starts_with(p)).cloned())
         .context(
-            "コード署名用の証明書がキーチェーンにありません。Xcode > Settings > Accounts で Apple Development 証明書を作るか、\n  別の Mac から書き出した .p12 を読み込んでください",
+            "no code signing certificate found in the keychain. Create an Apple Development certificate in Xcode > Settings > Accounts,\n  or import a .p12 exported from another Mac",
         )
 }
 
-// ---- プロビジョニングプロファイル -----------------------------------------------------------
+// ---- Provisioning profiles ---------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct Profile {
@@ -303,7 +303,7 @@ fn profile_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// この Mac の Provisioning UDID (開発用プロファイルに登録されている ID)
+/// This Mac's Provisioning UDID (the ID registered in development profiles)
 fn this_device() -> Option<String> {
     let out = Command::new("/usr/sbin/system_profiler")
         .args(["-json", "SPHardwareDataType"])
@@ -350,7 +350,7 @@ fn extract(plist: &Path, key: &str, fmt: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// プロファイルを読み、この用途に使えるか確かめる。使えなければ理由
+/// Read a profile and check it is usable for this purpose. Returns the reason if not
 fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Result<Profile, String> {
     let decoded = tmp.join("profile.plist");
     let _ = std::fs::remove_file(&decoded);
@@ -363,21 +363,21 @@ fn read_profile(path: &Path, team: &str, device: Option<&str>, tmp: &Path) -> Re
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
-        return Err("プロファイルとして読めません".into());
+        return Err("not readable as a provisioning profile".into());
     }
     check_profile(path, &decoded, team, device, &now_iso())
 }
 
-/// 復号したプロファイル (plist) が、この用途に使えるか確かめる
+/// Check whether a decoded profile (plist) is usable for this purpose
 fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, now: &str) -> Result<Profile, String> {
     let decoded = decoded.to_path_buf();
-    // plutil の json / raw 形式は macOS の版で扱える範囲や出し方が違うので、xml1 で取り出して自前で読む
+    // plutil's json / raw formats differ across macOS versions, so extract as xml1 and parse it ourselves
     let json = |k: &str| extract(&decoded, k, "xml1").and_then(|x| plist_to_json(x.as_bytes()));
     let string = |k: &str| json(k).and_then(|v| v.as_str().map(str::to_string));
     let name = string("Name").unwrap_or_default();
     let platforms = json("Platform").unwrap_or_default();
     if !platforms.as_array().is_some_and(|a| a.iter().any(|p| p == "OSX")) {
-        return Err("macOS 用ではありません".into());
+        return Err("not for macOS".into());
     }
     let ents = json("Entitlements")
         .and_then(|v| v.as_object().cloned())
@@ -389,14 +389,14 @@ fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, 
         .and_then(|v| v.as_str())
         .is_some_and(|s| s == app_id);
     if !id_ok {
-        return Err(format!("App ID が {app_id} ではありません"));
+        return Err(format!("App ID is not {app_id}"));
     }
     if ents.get(ENT_HID).and_then(|v| v.as_bool()) != Some(true) {
-        return Err(format!("{ENT_HID} が含まれていません"));
+        return Err(format!("{ENT_HID} is not included"));
     }
     let expires = string("ExpirationDate").unwrap_or_default();
     if expires.as_str() <= now {
-        return Err(format!("期限切れです ({expires})"));
+        return Err(format!("expired ({expires})"));
     }
     let all = json("ProvisionsAllDevices").and_then(|v| v.as_bool()) == Some(true);
     if !all {
@@ -404,8 +404,8 @@ fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, 
         let listed = device.is_some_and(|d| devices.as_array().is_some_and(|a| a.iter().any(|x| x == d)));
         if !listed {
             return Err(format!(
-                "この Mac ({}) が含まれていません",
-                device.unwrap_or("Provisioning UDID 不明")
+                "this Mac ({}) is not included",
+                device.unwrap_or("Provisioning UDID unknown")
             ));
         }
     }
@@ -421,7 +421,7 @@ fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> 
     let device = this_device();
     if let Some(p) = want {
         return read_profile(p, team, device.as_deref(), tmp)
-            .map_err(|why| anyhow::anyhow!("{} は使えません: {why}", p.display()));
+            .map_err(|why| anyhow::anyhow!("{} cannot be used: {why}", p.display()));
     }
     let mut best: Option<Profile> = None;
     let mut rejected = Vec::new();
@@ -441,7 +441,7 @@ fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> 
                         best = Some(prof);
                     }
                 }
-                Err(why) if !why.contains("macOS 用ではありません") && !why.contains("App ID が") => {
+                Err(why) if !why.contains("not for macOS") && !why.contains("App ID is not") => {
                     rejected.push(format!("  {}: {why}", p.display()))
                 }
                 Err(_) => {}
@@ -450,11 +450,11 @@ fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> 
     }
     best.with_context(|| {
         let mut msg = format!(
-            "{team}.{IDENTIFIER} 用で、{ENT_HID} を含み、この Mac ({}) が登録されたプロビジョニングプロファイルが見つかりません。\n  developer.apple.com > Profiles で macOS App Development のプロファイルを作って、\n  ~/Library/MobileDevice/Provisioning Profiles/ に置くか --profile で指定してください",
+            "no provisioning profile found for {team}.{IDENTIFIER} that includes {ENT_HID} and has this Mac ({}) registered.\n  Create a macOS App Development profile at developer.apple.com > Profiles and\n  put it in ~/Library/MobileDevice/Provisioning Profiles/ or pass it with --profile",
             device.as_deref().unwrap_or("?")
         );
         if !rejected.is_empty() {
-            msg.push_str("\n使えなかったもの:\n");
+            msg.push_str("\nRejected profiles:\n");
             msg.push_str(&rejected.join("\n"));
         }
         msg
@@ -500,8 +500,8 @@ fn codesign(path: &Path, id: &Identity, entitlements: Option<&Path>) -> Result<(
     run_ok(&mut cmd).map(|_| ())
 }
 
-/// `key-remapper __sign OUT BIN [--helper APP] [--identity X] [--profile P]` (ユーザー権限で動く)。
-/// OUT に署名済みの key-remapper と (できれば) helper を作る
+/// `key-remapper __sign OUT BIN [--helper APP] [--identity X] [--profile P]` (runs with user privileges).
+/// Creates a signed key-remapper and (if possible) helper in OUT
 pub fn sign_into(
     out: &Path,
     bin: &Path,
@@ -510,29 +510,29 @@ pub fn sign_into(
     profile: Option<&Path>,
 ) -> Result<()> {
     if unsafe { libc::geteuid() } == 0 {
-        bail!("署名はユーザーの権限で行います (root のキーチェーンは使いません)");
+        bail!("signing must run with user privileges (root's keychain is not used)");
     }
     let id = resolve_identity(identity)?;
-    println!("証明書: {}", id.name);
+    println!("certificate: {}", id.name);
 
     let out_bin = out.join("key-remapper");
-    std::fs::copy(bin, &out_bin).with_context(|| format!("{} をコピーできません", bin.display()))?;
-    // Nix の store などから写すと読み取り専用になるので、書けるようにしてから署名する
+    std::fs::copy(bin, &out_bin).with_context(|| format!("cannot copy {}", bin.display()))?;
+    // Copies from the Nix store etc. are read-only, so make it writable before signing
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&out_bin, std::fs::Permissions::from_mode(0o755))?;
     }
     codesign(&out_bin, &id, None)?;
-    let info = code_info(&out_bin).context("署名を読めません")?;
-    println!("署名: key-remapper (チーム {})", info.team.as_deref().unwrap_or("なし"));
+    let info = code_info(&out_bin).context("cannot read the signature")?;
+    println!("signed: key-remapper (team {})", info.team.as_deref().unwrap_or("none"));
 
     let Some(helper) = helper else {
-        println!("CoreHID の helper が無いので、仮想キーボードは Karabiner のドライバを使います");
+        println!("no CoreHID helper found, so the virtual keyboard will use the Karabiner driver");
         return Ok(());
     };
     let Some(team) = info.team else {
         eprintln!(
-            "警告: この証明書にはチームが無いので CoreHID の helper は使えません (Apple Development 証明書が必要です)"
+            "warning: this certificate has no team, so the CoreHID helper cannot be used (an Apple Development certificate is required)"
         );
         return Ok(());
     };
@@ -540,33 +540,33 @@ pub fn sign_into(
         Ok(p) => p,
         Err(e) if profile.is_none() => {
             eprintln!(
-                "警告: {e:#}\nCoreHID の helper は入れずに続けます (Karabiner のドライバがあればそちらを使います)"
+                "warning: {e:#}\nContinuing without the CoreHID helper (the Karabiner driver will be used if present)"
             );
             return Ok(());
         }
         Err(e) => return Err(e),
     };
-    println!("プロファイル: {} (期限 {})", prof.name, prof.expires);
+    println!("profile: {} (expires {})", prof.name, prof.expires);
 
     let out_app = out.join(HELPER_APP);
     let st = Command::new("/usr/bin/ditto").arg(helper).arg(&out_app).status()?;
     if !st.success() {
-        bail!("{} をコピーできません", helper.display());
+        bail!("cannot copy {}", helper.display());
     }
     let st = Command::new("/bin/chmod").args(["-R", "u+w"]).arg(&out_app).status()?;
     if !st.success() {
-        bail!("{} を書き込めるようにできません", out_app.display());
+        bail!("cannot make {} writable", out_app.display());
     }
     std::fs::copy(&prof.path, out_app.join("Contents/embedded.provisionprofile"))?;
     let ent = out.join("helper.entitlements");
     std::fs::write(&ent, entitlements_plist(&prof, &team))?;
     codesign(&out_app, &id, Some(&ent))?;
     probe_helper(&out_app)?;
-    println!("署名: {HELPER_APP} (起動確認済み)");
+    println!("signed: {HELPER_APP} (launch verified)");
     Ok(())
 }
 
-/// インストール元の helper: 実行ファイルの隣、または Nix などの `../libexec/key-remapper/`
+/// The source helper to install: next to the executable, or in `../libexec/key-remapper/` (Nix etc.)
 pub fn find_source_helper(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     [
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(v["List"], serde_json::json!(["OSX", ""]));
         assert_eq!(v["Empty"], serde_json::json!([]));
         assert_eq!(v["Nested"]["k"], "v");
-        // 1 つの値だけの plist (plutil -extract KEY xml1 の出力)
+        // A plist with a single value (output of plutil -extract KEY xml1)
         assert_eq!(plist_to_json(b"<plist version=\"1.0\"><true/></plist>").unwrap(), true);
         assert!(plist_to_json(b"not a plist").is_none());
         assert!(plist_to_json(b"<plist><dict><string>no key</string></dict></plist>").is_none());
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(p.expires, "2027-01-01T00:00:00Z");
         let ent = entitlements_plist(&p, "TEAM123456");
         assert!(ent.contains(APP) && ent.contains(ENT_HID));
-        // 出力した entitlements が正しい plist であること
+        // The generated entitlements must be a valid plist
         let lint = std::process::Command::new("/usr/bin/plutil")
             .args(["-lint", "-"])
             .stdin(Stdio::piped())
@@ -722,7 +722,7 @@ mod tests {
             })
             .unwrap();
         assert!(lint.success());
-        // 全デバイス向け (Developer ID など) は、この Mac の ID が分からなくても使える
+        // All-device profiles (Developer ID etc.) are usable even if this Mac's ID is unknown
         assert!(check(&profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", None), None).is_ok());
     }
 
@@ -731,7 +731,7 @@ mod tests {
         let cases = [
             (
                 profile_xml(APP, true, "iOS", "2027-01-01T00:00:00Z", Some(&[MAC])),
-                "macOS 用ではありません",
+                "not for macOS",
             ),
             (
                 profile_xml(
@@ -741,30 +741,30 @@ mod tests {
                     "2027-01-01T00:00:00Z",
                     Some(&[MAC]),
                 ),
-                "App ID が",
+                "App ID is not",
             ),
             (
                 profile_xml("TEAM123456.*", true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
-                "App ID が",
+                "App ID is not",
             ),
             (
                 profile_xml(APP, false, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
-                "含まれていません",
+                "is not included",
             ),
             (
                 profile_xml(APP, true, "OSX", "2026-01-01T00:00:00Z", Some(&[MAC])),
-                "期限切れ",
+                "expired",
             ),
             (
                 profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&["00008122-OTHER"])),
-                "この Mac",
+                "this Mac",
             ),
         ];
         for (xml, want) in cases {
             let err = check(&xml, Some(MAC)).unwrap_err();
-            assert!(err.contains(want), "{err:?} に {want:?} が含まれていない");
+            assert!(err.contains(want), "{err:?} does not contain {want:?}");
         }
-        // この Mac の ID が分からないときは、デバイス指定のプロファイルを使わない
+        // When this Mac's ID is unknown, device-specific profiles are not used
         assert!(
             check(
                 &profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
@@ -788,7 +788,7 @@ mod tests {
     fn probe_distinguishes_killed_helper() {
         let dir = std::env::temp_dir().join(format!("krm-probe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        // --probe に応える新しい helper / 親の確認で止まる古い helper は「起動できた」
+        // A new helper that answers --probe, or an old one that stops at the parent check, counts as "launched"
         assert!(
             probe_helper(&script(
                 &dir,
@@ -798,7 +798,7 @@ mod tests {
             .is_ok()
         );
         assert!(probe_helper(&script(&dir, "old.app", "exit 1")).is_ok());
-        // macOS に止められた (プロファイルが合わないと SIGKILL) / 想定外の終了は失敗
+        // Killed by macOS (SIGKILL on a profile mismatch) or an unexpected exit is a failure
         let killed = probe_helper(&script(&dir, "killed.app", "kill -9 $$")).unwrap_err();
         assert!(format!("{killed:#}").contains("signal 9"));
         assert!(probe_helper(&script(&dir, "bad.app", "exit 3")).is_err());
@@ -832,9 +832,9 @@ mod tests {
         assert_eq!(info.identifier.as_deref(), Some(IDENTIFIER));
         assert!(info.runtime && info.adhoc);
         assert_eq!(info.team, None);
-        // アドホック署名 (チームなし) は install --sign の結果としては認めない
+        // An ad-hoc signature (no team) is not accepted as the result of install --sign
         assert!(!verify_strict(&bin));
-        // 署名のないファイル
+        // An unsigned file
         std::fs::write(dir.join("plain"), b"x").unwrap();
         assert!(code_info(&dir.join("plain")).is_none());
         std::fs::remove_dir_all(&dir).ok();
@@ -852,7 +852,7 @@ mod tests {
             find_source_helper(&bin).map(|p| p.canonicalize().unwrap()),
             Some(nix.canonicalize().unwrap())
         );
-        // 隣にあればそちらを優先する
+        // Prefer the one next to the binary if present
         let side = script(&dir.join("bin"), HELPER_APP, "exit 0");
         assert_eq!(find_source_helper(&bin), Some(side));
         std::fs::remove_dir_all(&dir).ok();

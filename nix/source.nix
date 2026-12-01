@@ -1,6 +1,6 @@
-# ソースからビルドする (Release を待たずに使う場合)。Rust は Nix が用意するので、手元に入れる必要はない。
-# CoreHID の helper は含まない (Swift 6 / macOS 15 SDK が要るため)。helper が無い場合、
-# install --sign は Karabiner のドライバ (vhid) を使う形で入れる。helper も使うなら Release 版を使う。
+# Build from source (to use it without waiting for a Release). Nix provides Rust, so it need not be installed locally.
+# The CoreHID helper is not included (it needs Swift 6 / the macOS 15 SDK). Without the helper,
+# install --sign sets things up to use the Karabiner driver (vhid). Use the Release package if you want the helper.
 {
   lib,
   rustPlatform,
@@ -23,7 +23,7 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ../Cargo.lock;
 
-  # テストは CI で回している (一時ディレクトリやコード署名を触るものがあり、sandbox では動かないことがある)
+  # Tests run in CI (some touch temp directories or code signing and may not work in the sandbox)
   doCheck = false;
 
   postInstall = ''
@@ -32,7 +32,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "macOS 用のキーリマッパー (ソースからのビルド、CoreHID helper なし)";
+    description = "Key remapper for macOS (built from source, without the CoreHID helper)";
     homepage = "https://github.com/aoki-taquan/key-remapper";
     license = with lib.licenses; [
       mit

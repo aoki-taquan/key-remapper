@@ -1,11 +1,11 @@
 #!/bin/sh
-# CoreHID の helper (key-remapper-vhid.app) を Xcode を使わずにビルドする (署名はしない)。
+# Build the CoreHID helper (key-remapper-vhid.app) without Xcode (does not sign it).
 #
-#   ./corehid/build-helper.sh [出力ディレクトリ]   (既定: target/release)
+#   ./corehid/build-helper.sh [output directory]   (default: target/release)
 #
-# できた app は署名されていないので、そのままでは動かない。
-# `sudo key-remapper install --sign` が、その Mac の証明書とプロビジョニングプロファイルで署名して入れる。
-# CI (GitHub Release) もこのスクリプトで作る。
+# The resulting app is unsigned and will not run as is.
+# `sudo key-remapper install --sign` signs it with that Mac's certificate and provisioning profile and installs it.
+# CI (GitHub Release) also builds with this script.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,6 @@ mkdir -p "$app/Contents/MacOS"
 lipo -create -output "$app/Contents/MacOS/key-remapper-vhid" "$tmp/vhid-arm64" "$tmp/vhid-x86_64"
 cp "$root/corehid/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
-# 実行できる形にするためのアドホック署名 (install --sign で署名し直す)
+# Ad-hoc signature so it is runnable (install --sign re-signs it)
 codesign --force --sign - --identifier com.a-taquan.key-remapper "$app"
 echo "built (unsigned): $app"

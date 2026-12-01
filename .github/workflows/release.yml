@@ -1,15 +1,15 @@
 name: Release
 
-# v0.3.0 のようなタグを push すると、universal バイナリと CoreHID の helper を作って GitHub Release に載せる。
+# Pushing a tag such as v0.3.0 builds a universal binary and the CoreHID helper and publishes them to a GitHub Release.
 #
-# 署名はしない (アドホック署名のみ)。署名用の秘密鍵を CI に置かないため。
-# 各 Mac で `sudo key-remapper install --sign` が、その Mac のキーチェーンの証明書と
-# プロビジョニングプロファイルで署名してから入れる。
+# Nothing is signed here (ad-hoc signatures only), so no signing key is stored in CI.
+# On each Mac, `sudo key-remapper install --sign` signs with the certificate in that Mac's keychain
+# and its provisioning profile before installing.
 #
-# 中身:
+# Contents:
 #   bin/key-remapper
 #   libexec/key-remapper/key-remapper-vhid.app
-#   share/key-remapper/{examples,docs,README.md,PRIVACY.md}
+#   share/key-remapper/{examples,docs,README.md,README.ja.md,PRIVACY.md,PRIVACY.ja.md}
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "$tag" != "$ver" ]; then
-            echo "tag v$tag と Cargo.toml の version $ver が一致しません" >&2
+            echo "tag v$tag does not match version $ver in Cargo.toml" >&2
             exit 1
           fi
 
@@ -67,10 +67,10 @@ jobs:
           mkdir -p "$root/bin" "$root/libexec/key-remapper" "$root/share/key-remapper"
           cp dist/key-remapper "$root/bin/"
           ditto dist/key-remapper-vhid.app "$root/libexec/key-remapper/key-remapper-vhid.app"
-          cp -R examples docs README.md PRIVACY.md LICENSE-MIT LICENSE-APACHE "$root/share/key-remapper/"
+          cp -R examples docs README.md README.ja.md PRIVACY.md PRIVACY.ja.md LICENSE-MIT LICENSE-APACHE "$root/share/key-remapper/"
           "$root/bin/key-remapper" --version
           "$root/bin/key-remapper" check --config "$root/share/key-remapper/examples/full.toml" > /dev/null
-          # macOS の tar は拡張属性を ._* として入れてしまうので外す
+          # macOS tar stores extended attributes as ._* files, so leave them out
           COPYFILE_DISABLE=1 tar --no-xattrs -C pkg -czf "dist/$name.tar.gz" "$name"
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 

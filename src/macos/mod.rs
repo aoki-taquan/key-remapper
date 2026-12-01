@@ -24,17 +24,17 @@ use core_foundation_sys::runloop::{
 
 use ffi::*;
 
-/// 自分が生成したイベントの印 (kCGEventSourceUserData)
+/// Marker for events we generated ourselves (kCGEventSourceUserData)
 pub const MAGIC: i64 = 0x6b72_6d70; // "krmp"
 
-// ---- 権限 --------------------------------------------------------------------
+// ---- Permissions -------------------------------------------------------------
 
 pub struct Permissions {
     pub accessibility: bool,
     pub input_monitoring: bool,
 }
 
-/// `prompt` なら未許可の権限についてシステムのダイアログを出す (一覧への登録も兼ねる)。
+/// If `prompt`, show the system dialog for permissions not yet granted (this also adds us to the list).
 pub fn check_permissions(prompt: bool, need_accessibility: bool) -> Permissions {
     unsafe {
         let accessibility = if need_accessibility {
@@ -55,7 +55,7 @@ pub fn check_permissions(prompt: bool, need_accessibility: bool) -> Permissions 
     }
 }
 
-// ---- 画面の前にいるユーザー -------------------------------------------------------------
+// ---- User at the console -----------------------------------------------------
 
 #[link(name = "SystemConfiguration", kind = "framework")]
 unsafe extern "C" {
@@ -66,7 +66,7 @@ unsafe extern "C" {
     ) -> core_foundation_sys::string::CFStringRef;
 }
 
-/// 画面 (コンソール) を使っているユーザーの uid。ログイン画面なら None
+/// uid of the user at the screen (console). None at the login window
 pub fn console_uid() -> Option<u32> {
     unsafe {
         let mut uid: libc::uid_t = 0;
@@ -80,7 +80,7 @@ pub fn console_uid() -> Option<u32> {
     }
 }
 
-// ---- 最前面アプリと入力ソース ---------------------------------------------------------
+// ---- Frontmost app and input source ------------------------------------------
 
 pub fn frontmost_bundle_id() -> Option<String> {
     use objc2_app_kit::NSWorkspace;
@@ -108,9 +108,9 @@ pub fn input_source_id() -> Option<String> {
     }
 }
 
-// ---- イベントタップ ------------------------------------------------------------
+// ---- Event tap ---------------------------------------------------------------
 
-/// true を返すと元のイベントを通す。false なら捨てる。イベントはその場で書き換えてもよい。
+/// Return true to pass the original event through, false to drop it. The event may be modified in place.
 type TapHandler = Box<dyn FnMut(CGEventType, CGEventRef) -> bool>;
 
 thread_local! {
@@ -120,7 +120,7 @@ thread_local! {
 
 extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: CGEventType, ev: CGEventRef, _: *mut c_void) -> CGEventRef {
     if ty == kCGEventTapDisabledByTimeout || ty == kCGEventTapDisabledByUserInput {
-        crate::log!("event tap が無効化されたため再有効化します (type={ty:#x})");
+        crate::log!("event tap was disabled; re-enabling (type={ty:#x})");
         TAP_PORT.with(|p| {
             if let Some(port) = *p.borrow() {
                 unsafe { CGEventTapEnable(port, true) };
@@ -155,7 +155,7 @@ pub const TAP_MOUSE: CGEventMask = mask(kCGEventLeftMouseDown)
     | mask(kCGEventRightMouseDragged)
     | mask(kCGEventOtherMouseDragged);
 
-/// 現在のスレッドの run loop にイベントタップを追加する。権限が無ければ false。
+/// Add an event tap to the current thread's run loop. Returns false without permission.
 pub fn install_tap(
     listen_only: bool,
     m: CGEventMask,
@@ -191,14 +191,14 @@ pub fn install_tap(
     true
 }
 
-// ---- タイマー ------------------------------------------------------------------
+// ---- Timers ------------------------------------------------------------------
 
 type TimerFn = Box<dyn FnMut()>;
 
-/// C から呼ばれる関数の中で panic しても、プロセスごと落ちないようにする
+/// Keep a panic inside a function called from C from taking down the whole process
 pub fn guard(name: &str, f: impl FnOnce()) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
-        crate::log!("{name} で panic が起きました (続行します)");
+        crate::log!("panic in {name} (continuing)");
     }
 }
 
@@ -233,17 +233,17 @@ fn make_timer(first_secs: f64, interval_secs: f64, f: impl FnMut() + 'static) ->
     }
 }
 
-/// 一定間隔で呼ばれるタイマー
+/// Timer that fires at a fixed interval
 pub fn add_timer(interval_secs: f64, f: impl FnMut() + 'static) {
     make_timer(interval_secs, interval_secs, f);
 }
 
-/// 任意の時刻に発火させ直せるタイマー (エンジンの deadline 用)
+/// Timer that can be rescheduled to fire at any time (for the engine's deadline)
 pub struct OneShotTimer(CFRunLoopTimerRef);
 
 impl OneShotTimer {
     pub fn new(f: impl FnMut() + 'static) -> Self {
-        // 実質無限の間隔で作って、fire 時刻だけ動かす
+        // Create it with an effectively infinite interval and only move the fire time
         OneShotTimer(make_timer(1e9, 1e9, f))
     }
 
@@ -256,7 +256,7 @@ impl OneShotTimer {
     }
 }
 
-// ---- 他スレッド → メインスレッドのキュー ---------------------------------------------------
+// ---- Queue from other threads to the main thread -----------------------------
 
 struct QueueInner<T> {
     items: Mutex<VecDeque<T>>,
@@ -307,7 +307,7 @@ extern "C" fn queue_perform<T>(info: *const c_void) {
     });
 }
 
-/// 現在のスレッドの run loop で `handler` を呼ぶキューを作る。
+/// Create a queue that calls `handler` on the current thread's run loop.
 pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSender<T> {
     unsafe {
         let runloop = CFRunLoop::get_current();
@@ -329,8 +329,8 @@ pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSe
         };
         let source = CFRunLoopSourceCreate(std::ptr::null(), 0, &mut sctx);
         CFRunLoopAddSource(runloop.as_concrete_TypeRef(), source, kCFRunLoopCommonModes);
-        // run loop は他のスレッドから signal/wakeup するので、所有権を持っておく
-        // (スレッドが終わって run loop が解放された後に触ると落ちる)
+        // Other threads signal/wake up the run loop, so keep ownership of it
+        // (touching it after the thread exits and the run loop is freed would crash)
         let rl = runloop.as_concrete_TypeRef();
         core_foundation_sys::base::CFRetain(rl as _);
         let inner = Arc::new(QueueInner {
@@ -339,7 +339,7 @@ pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSe
             runloop: rl,
         });
         (*ctx).inner = Arc::downgrade(&inner);
-        // run loop が生きている限りキューも生かす
+        // Keep the queue alive as long as the run loop is alive
         std::mem::forget(inner.clone());
         MainSender(inner)
     }

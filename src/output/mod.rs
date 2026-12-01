@@ -1,8 +1,8 @@
-//! 出力先 (仮想キーボード/マウス)。
+//! Output backends (virtual keyboard/mouse).
 //!
-//! - `vhid`    : Karabiner-DriverKit-VirtualHIDDevice (root が必要)
-//! - `corehid` : CoreHID の HIDVirtualDevice (Apple の entitlement が必要。別プロセスの helper)
-//! - `cgevent` : CGEvent の合成 (standalone モード。ドライバ不要)
+//! - `vhid`    : Karabiner-DriverKit-VirtualHIDDevice (requires root)
+//! - `corehid` : CoreHID HIDVirtualDevice (requires an Apple entitlement; runs in a separate helper process)
+//! - `cgevent` : CGEvent synthesis (standalone mode; no driver needed)
 
 pub mod cgevent;
 pub mod corehid;
@@ -13,19 +13,19 @@ use crate::keys::{self, Usage};
 pub trait Output {
     fn name(&self) -> String;
     fn ready(&self) -> bool;
-    /// 出力が root のプロセスだけで完結しているか (ユーザーのプロセスを通らない)。
-    /// true ならログイン画面でも使ってよい
+    /// Whether output is handled entirely by root processes (never passes through a user process).
+    /// If true, it may also be used at the login window
     fn root_only(&self) -> bool {
         false
     }
     fn key(&mut self, usage: Usage, down: bool);
     fn repeat(&mut self, _usage: Usage) {}
     fn pointer(&mut self, dx: i32, dy: i32, v: i32, h: i32);
-    /// 溜まった変更を送る
+    /// Send pending changes
     fn flush(&mut self);
 }
 
-/// HID レポートの状態 (vhid / corehid 共通)。レイアウトは Karabiner の仮想デバイスと同じ。
+/// HID report state (shared by vhid / corehid). The layout matches Karabiner's virtual device.
 #[derive(Default, Clone)]
 pub struct Reports {
     pub mods: u8,
@@ -59,7 +59,7 @@ fn set(list: &mut Vec<u16>, id: u16, down: bool) -> bool {
 }
 
 impl Reports {
-    /// 変更があったレポートの種類を返す
+    /// Return the kinds of reports that changed
     pub fn key(&mut self, u: Usage, down: bool) -> u8 {
         let r = if u.is_modifier() {
             let bit = u.modifier_bit();
@@ -152,7 +152,7 @@ impl Reports {
         Self::array(4, &self.apple_keyboard)
     }
 
-    /// [buttons: u32, x: i8, y: i8, vertical: i8, horizontal: i8]。大きな移動は分割する
+    /// [buttons: u32, x: i8, y: i8, vertical: i8, horizontal: i8]. Large movements are split
     pub fn pointing_bytes(&self, dx: i32, dy: i32, v: i32, h: i32) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         let (mut dx, mut dy, mut v, mut h) = (dx, dy, v, h);

@@ -1,5 +1,5 @@
-//! Karabiner-Elements の karabiner.json を key-remapper の TOML に変換する。
-//! 変換できない部分はコメントとして残す。
+//! Convert a Karabiner-Elements karabiner.json into key-remapper TOML.
+//! Anything that cannot be converted is left as a comment.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -26,7 +26,7 @@ fn q(s: &str) -> String {
     o
 }
 
-/// コメント行に入れる文字列から改行などを取り除く (コメントを抜け出して設定を注入されないように)
+/// Strip newlines and the like from text placed in a comment line (so it cannot escape the comment and inject config)
 fn comment(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
@@ -35,7 +35,7 @@ fn hex(v: &Value) -> Option<String> {
     v.as_u64().map(|n| format!("{n:#06x}"))
 }
 
-/// (名前, pointing, ignore)
+/// (name, pointing, ignore)
 type DeviceEntry = (String, bool, bool);
 
 #[derive(Default)]
@@ -64,7 +64,7 @@ impl Devices {
     }
 }
 
-/// from / to の 1 要素のキー名
+/// Key name of a single from / to element
 fn key_name(v: &Value) -> Option<String> {
     for k in [
         "key_code",
@@ -98,7 +98,7 @@ fn mod_class_name(m: &str) -> String {
     }
 }
 
-/// to 配列の 1 要素 → アクション文字列
+/// One element of a to array -> action string
 fn to_action(t: &Value, notes: &mut Vec<String>) -> Option<String> {
     if let Some(cmd) = t.get("shell_command").and_then(Value::as_str) {
         return Some(q(&format!("shell:{cmd}")));
@@ -117,7 +117,7 @@ fn to_action(t: &Value, notes: &mut Vec<String>) -> Option<String> {
         parts.push(k);
         return Some(q(&parts.join("+")));
     }
-    notes.push(format!("未対応の to: {t}"));
+    notes.push(format!("unsupported to: {t}"));
     None
 }
 
@@ -153,7 +153,7 @@ fn cond_table(conds: &[Value], devs: &mut Devices, notes: &mut Vec<String>) -> S
                     parts.push(format!("{k} = [{}]", ids.join(", ")));
                 }
                 if c.get("file_paths").is_some() {
-                    notes.push("frontmost_application の file_paths は未対応です".into());
+                    notes.push("file_paths in frontmost_application is not supported".into());
                 }
             }
             "device_if" | "device_unless" | "device_exists_if" => {
@@ -164,7 +164,7 @@ fn cond_table(conds: &[Value], devs: &mut Devices, notes: &mut Vec<String>) -> S
                     .unwrap_or_default();
                 let k = if ty == "device_unless" { "not_device" } else { "device" };
                 if ty == "device_exists_if" {
-                    notes.push("device_exists_if は device (そのデバイスからの入力) として変換しました".into());
+                    notes.push("device_exists_if was converted to device (input from that device)".into());
                 }
                 if !names.is_empty() {
                     parts.push(format!("{k} = [{}]", names.join(", ")));
@@ -208,7 +208,7 @@ fn cond_table(conds: &[Value], devs: &mut Devices, notes: &mut Vec<String>) -> S
                     parts.push(format!("{k} = [{}]", srcs.join(", ")));
                 }
             }
-            other => notes.push(format!("未対応の条件: {}", comment(other))),
+            other => notes.push(format!("unsupported condition: {}", comment(other))),
         }
     }
     if !vars_if.is_empty() {
@@ -240,22 +240,22 @@ fn simple_map(list: &Value) -> Vec<String> {
 }
 
 pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("{} を読めません", path.display()))?;
-    let root: Value = serde_json::from_str(&text).context("karabiner.json を解釈できません")?;
+    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let root: Value = serde_json::from_str(&text).context("cannot parse karabiner.json")?;
     let profiles = root
         .get("profiles")
         .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("profiles がありません"))?;
+        .ok_or_else(|| anyhow!("no profiles found"))?;
     let p = match profile {
         Some(name) => profiles
             .iter()
             .find(|p| p.get("name").and_then(Value::as_str) == Some(name))
-            .ok_or_else(|| anyhow!("プロファイル {name} がありません"))?,
+            .ok_or_else(|| anyhow!("profile {name} not found"))?,
         None => profiles
             .iter()
             .find(|p| p.get("selected").and_then(Value::as_bool) == Some(true))
             .or(profiles.first())
-            .ok_or_else(|| anyhow!("プロファイルがありません"))?,
+            .ok_or_else(|| anyhow!("no profile found"))?,
     };
     let pname = p.get("name").and_then(Value::as_str).unwrap_or("?");
 
@@ -296,14 +296,14 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
             .and_then(Value::as_array)
             .is_some_and(|a| !a.is_empty())
         {
-            notes.push("デバイスごとの fn_function_keys は未対応です".into());
+            notes.push("per-device fn_function_keys is not supported".into());
         }
     }
     if p.get("fn_function_keys")
         .and_then(Value::as_array)
         .is_some_and(|a| !a.is_empty())
     {
-        notes.push("fn_function_keys は未対応です (F キーの扱いは macOS の設定に従います)".into());
+        notes.push("fn_function_keys is not supported (F keys follow the macOS setting)".into());
     }
 
     let cm = p.get("complex_modifications");
@@ -346,14 +346,14 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
             if m.get("type").and_then(Value::as_str) != Some("basic") {
                 let _ = writeln!(
                     rules,
-                    "# 未対応の manipulator type: {}\n",
+                    "# unsupported manipulator type: {}\n",
                     comment(&m.get("type").unwrap_or(&Value::Null).to_string())
                 );
                 continue;
             }
             let from = m.get("from").cloned().unwrap_or(Value::Null);
             if from.get("simultaneous").is_some() {
-                // 同時押し → [[combo]]
+                // Combo -> [[combo]]
                 let keys: Vec<String> = from
                     .get("simultaneous")
                     .and_then(Value::as_array)
@@ -378,13 +378,13 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
                     let _ = writeln!(rules, "when = {when}");
                 }
                 for n in &local {
-                    let _ = writeln!(rules, "# 注意: {}", comment(n));
+                    let _ = writeln!(rules, "# Note: {}", comment(n));
                 }
                 let _ = writeln!(rules);
                 continue;
             }
             let Some(key) = key_name(&from) else {
-                let _ = writeln!(rules, "# 未対応の from: {}\n", comment(&from.to_string()));
+                let _ = writeln!(rules, "# unsupported from: {}\n", comment(&from.to_string()));
                 continue;
             };
             let fm = from.get("modifiers");
@@ -400,10 +400,10 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
             let (alone, _) = to_actions(m.get("to_if_alone"), &mut local);
             let (held, _) = to_actions(m.get("to_if_held_down"), &mut local);
             if m.get("to_after_key_up").is_some() {
-                local.push("to_after_key_up は未対応です".into());
+                local.push("to_after_key_up is not supported".into());
             }
             if m.get("to_delayed_action").is_some() {
-                local.push("to_delayed_action は未対応です".into());
+                local.push("to_delayed_action is not supported".into());
             }
             let action = match (alone, held) {
                 (Some(a), Some(h)) => format!("{{ tap = {a}, hold = {h} }}"),
@@ -439,7 +439,7 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
                 let _ = writeln!(rules, "when = {when}");
             }
             for n in &local {
-                let _ = writeln!(rules, "# 注意: {}", comment(n));
+                let _ = writeln!(rules, "# Note: {}", comment(n));
             }
             let _ = writeln!(rules);
         }
@@ -448,16 +448,16 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# {} のプロファイル \"{}\" から変換しました (key-remapper import-karabiner)",
+        "# Converted from profile \"{1}\" in {0} (key-remapper import-karabiner)",
         comment(&path.display().to_string()),
         comment(pname)
     );
     let _ = writeln!(
         out,
-        "# 左右を区別した修飾キー条件は、左右を区別しない条件として変換されます。"
+        "# Modifier conditions that distinguish left/right are converted to conditions that do not."
     );
     for n in &notes {
-        let _ = writeln!(out, "# 注意: {}", comment(n));
+        let _ = writeln!(out, "# Note: {}", comment(n));
     }
     let _ = writeln!(out);
     out.push_str(&body);
@@ -487,7 +487,7 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
     out.push_str(&rules);
 
     if let Err(e) = crate::config::parse(&out) {
-        out = format!("# 警告: 変換結果に問題があります。手で直してください: {e:#}\n{out}");
+        out = format!("# WARNING: the converted result has problems. Please fix it by hand: {e:#}\n{out}");
     }
     Ok(out)
 }
@@ -523,7 +523,7 @@ mod tests {
               {"identifiers": {"is_pointing_device": true, "product_id": 45093, "vendor_id": 1133}, "ignore": false}
             ],
             "complex_modifications": {"rules": [
-              {"description": "左Cmd", "manipulators": [{"type": "basic",
+              {"description": "Left Cmd", "manipulators": [{"type": "basic",
                 "from": {"key_code": "left_command", "modifiers": {"optional": ["any"]}},
                 "to": [{"key_code": "left_command", "lazy": true}],
                 "to_if_alone": [{"key_code": "japanese_eisuu"}]}]},
@@ -544,7 +544,7 @@ mod tests {
         std::fs::write(&p, json).unwrap();
         let out = import(&p, None).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert!(!out.contains("警告"), "{out}");
+        assert!(!out.contains("WARNING"), "{out}");
         let c = crate::config::parse(&out).unwrap();
         assert_eq!(c.devices.len(), 2, "{out}");
         assert!(c.devices.iter().any(|d| d.pointing));

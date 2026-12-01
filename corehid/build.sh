@@ -1,20 +1,20 @@
 #!/bin/sh
-# CoreHID の仮想デバイス helper (key-remapper-vhid.app) をビルドする。
+# Build the CoreHID virtual device helper (key-remapper-vhid.app).
 #
-# 必要なもの:
-#   - Apple Developer Program のチーム (TEAM)
-#   - App ID com.a-taquan.key-remapper に HID Virtual Device (development) が割り当て済みで、
-#     Capabilities で有効になっていること
-#   - この Mac がポータルに登録されていること (xcodebuild が自動で登録する)
+# Requirements:
+#   - An Apple Developer Program team (TEAM)
+#   - The App ID com.a-taquan.key-remapper has HID Virtual Device (development) assigned
+#     and enabled under Capabilities
+#   - This Mac is registered in the developer portal (xcodebuild registers it automatically)
 #
 #   TEAM=XXXXXXXXXX ./corehid/build.sh
 #
-# Xcode の自動署名で開発用プロファイルを取得して署名する。できた app は
-# target/release/ に置かれ、sudo key-remapper install で一緒にコピーされる。
+# Uses Xcode automatic signing to obtain a development provisioning profile and sign. The resulting app
+# is placed in target/release/ and copied along by sudo key-remapper install.
 set -eu
 
 cd "$(dirname "$0")"
-TEAM="${TEAM:?Apple Developer のチーム ID を TEAM に指定してください}"
+TEAM="${TEAM:?set TEAM to your Apple Developer team ID}"
 OUT="$(cd .. && pwd)/target/release"
 DERIVED="$(cd .. && pwd)/target/corehid"
 
@@ -26,5 +26,5 @@ mkdir -p "$OUT"
 rm -rf "$OUT/key-remapper-vhid.app"
 cp -R "$DERIVED/Build/Products/Release/key-remapper-vhid.app" "$OUT/"
 codesign -d --entitlements - "$OUT/key-remapper-vhid.app" 2>/dev/null | grep -q hid.virtual.device \
-  || { echo "警告: com.apple.developer.hid.virtual.device が署名に入っていません" >&2; exit 1; }
+  || { echo "warning: com.apple.developer.hid.virtual.device is not in the signature" >&2; exit 1; }
 echo "built: $OUT/key-remapper-vhid.app"

@@ -1,6 +1,6 @@
-//! standalone モード (ドライバ不要、ユーザー権限)。イベントタップで入力を受け、CGEvent で出力する。
-//! デバイスごとの置き換え ([[device_map]]) は hidutil で行う。
-//! 制約: Secure Input 中は効かない / キーボードごとの条件は使えない / メディアキーの出力は不可。
+//! standalone mode (no driver, user privileges). Receives input via an event tap and outputs via CGEvent.
+//! Per-device remapping ([[device_map]]) is done with hidutil.
+//! Limitations: inactive during Secure Input / no per-keyboard conditions / cannot output media keys.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use crate::macos::{self, devices, ffi::*, hid};
 use crate::output::cgevent::CgEvent;
 use crate::runtime::{self, Runtime};
 
-/// 接続中のキーボードと、適用済みの hidutil の置き換え
+/// Connected keyboards and the hidutil mappings applied to them
 type Known = (DeviceInfo, Vec<(u64, u64)>);
 
 fn hid_mapping(cfg: &Config, d: &DeviceInfo) -> Vec<(u64, u64)> {
@@ -34,7 +34,7 @@ fn hid_mapping(cfg: &Config, d: &DeviceInfo) -> Vec<(u64, u64)> {
 pub fn run(cfg_path: PathBuf) -> Result<()> {
     runtime::install_signals();
     log!(
-        "key-remapper {} standalone 起動 (config: {})",
+        "key-remapper {} standalone started (config: {})",
         env!("CARGO_PKG_VERSION"),
         cfg_path.display()
     );
@@ -49,7 +49,7 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
         }
     });
 
-    // hidutil によるデバイスごとの置き換え
+    // Per-device remapping via hidutil
     let applier = Rc::new(devices::Applier::spawn());
     let known: Rc<RefCell<HashMap<u32, Known>>> = Default::default();
     {
@@ -78,11 +78,11 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
                             let _ = devices::hidutil_apply(d, &[]);
                         }
                     }
-                    log!("hidutil の置き換えを元に戻しました");
+                    log!("Reverted hidutil mappings");
                 }
             });
         });
-        // 占有はしない (Ignore)。接続通知だけ使う
+        // Do not seize (Ignore); only use connect notifications
         hid::start(
             |_| Grab::Ignore,
             move |ev| {
@@ -105,7 +105,7 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
         );
     }
 
-    // IPC (CLI 用)
+    // IPC (for the CLI)
     let server_slot: Rc<RefCell<Option<Server>>> = Default::default();
     let slot = server_slot.clone();
     let tx = macos::main_queue(move |ev: ServerEvent| {
@@ -117,10 +117,10 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     match Server::start(&ipc::standalone_socket(), 0o600, vec![uid], tx) {
         Ok(s) => *server_slot.borrow_mut() = Some(s),
-        Err(e) => log!("IPC を開始できません: {e:#}"),
+        Err(e) => log!("Cannot start IPC: {e:#}"),
     }
 
-    // 最前面アプリ・入力ソース
+    // Frontmost app and input source
     let mut last: Option<(Option<String>, Option<String>)> = None;
     macos::add_timer(0.05, move || {
         let now = (macos::frontmost_bundle_id(), macos::input_source_id());
@@ -135,25 +135,25 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
         }
     });
 
-    // イベントタップ
+    // Event tap
     let perms = macos::check_permissions(true, true);
     if !perms.accessibility || !perms.input_monitoring {
         log!(
-            "権限が不足しています (アクセシビリティ={}, 入力監視={})。\n  システム設定 > プライバシーとセキュリティ で次を許可してください: {exe}\n  許可されると自動で開始します。",
+            "Missing permissions (Accessibility={}, Input Monitoring={}).\n  Allow the following in System Settings > Privacy & Security: {exe}\n  It starts automatically once allowed.",
             perms.accessibility,
             perms.input_monitoring
         );
     }
     let tap_ok = Rc::new(RefCell::new(install()));
     if *tap_ok.borrow() {
-        log!("event tap 開始");
+        log!("event tap started");
     }
     let mut tick = 0u64;
     macos::add_timer(1.0, move || {
         tick += 1;
         if !*tap_ok.borrow() && tick.is_multiple_of(3) && install() {
             *tap_ok.borrow_mut() = true;
-            log!("権限が確認できたので event tap を開始しました");
+            log!("Permissions confirmed; started the event tap");
         }
     });
 
@@ -169,7 +169,7 @@ fn usage_of(vk: u16) -> Option<Usage> {
     keys::by_vk(vk)
 }
 
-/// true = 元のイベントを通す
+/// true = pass the original event through
 fn handle_tap(ty: CGEventType, ev: CGEventRef) -> bool {
     let (vk, flags, button, repeat) = unsafe {
         (
@@ -205,7 +205,7 @@ fn handle_tap(ty: CGEventType, ev: CGEventRef) -> bool {
         kCGEventFlagsChanged => {
             let Some(u) = usage_of(vk) else { return true };
             if vk == 57 {
-                // caps lock はトグルなので押下+解放として扱う
+                // caps lock is a toggle, so treat it as press + release
                 feed(In::Key {
                     dev: 0,
                     usage: u,

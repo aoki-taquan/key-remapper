@@ -1,9 +1,9 @@
-# ソースから入れる場合:
-#   make install                     … ビルドして、この Mac の証明書とプロファイルで署名して入れる
-#   make install IDENTITY="Apple Development: ..."   … 証明書を指定する場合
-#   make install PROFILE=path/to.provisionprofile   … プロファイルを指定する場合
-# 署名は `key-remapper install --sign` が行う (証明書はキーチェーン、プロファイルは
-# ~/Library/Developer/Xcode/UserData/Provisioning Profiles か ~/Library/MobileDevice/Provisioning Profiles から探す)。
+# Installing from source:
+#   make install                     ... build, sign with this Mac's certificate and profile, and install
+#   make install IDENTITY="Apple Development: ..."   ... to choose the certificate
+#   make install PROFILE=path/to.provisionprofile   ... to choose the profile
+# Signing is done by `key-remapper install --sign` (the certificate is looked up in the keychain, the profile in
+# ~/Library/Developer/Xcode/UserData/Provisioning Profiles or ~/Library/MobileDevice/Provisioning Profiles).
 IDENTITY ?=
 PROFILE ?=
 IDENTIFIER := com.a-taquan.key-remapper
@@ -13,12 +13,12 @@ SIGN_ARGS := --sign $(if $(IDENTITY),--identity "$(IDENTITY)") $(if $(PROFILE),-
 
 .PHONY: build helper test install install-standalone uninstall corehid
 
-# 開発用のビルド (アドホック署名。install --sign で署名し直す)
+# Development build (ad-hoc signed; install --sign re-signs it)
 build:
 	cargo build --release
 	codesign --force --options runtime --sign - --identifier $(IDENTIFIER) $(BIN)
 
-# CoreHID の helper (署名なし。Xcode 不要)
+# CoreHID helper (unsigned; Xcode not required)
 helper:
 	./corehid/build-helper.sh
 
@@ -29,7 +29,7 @@ test:
 install: build helper
 	sudo $(BIN) install $(SIGN_ARGS)
 
-# ドライバなし。ユーザー権限のイベントタップで動く (機能に制約あり)
+# No driver. Runs via an event tap with user privileges (with some limitations)
 install-standalone: build
 	mkdir -p $(PREFIX)/bin
 	rm -f $(PREFIX)/bin/key-remapper
@@ -39,8 +39,8 @@ install-standalone: build
 uninstall:
 	sudo $(BIN) uninstall
 
-# Xcode の自動署名で helper を作る (プロファイルの取得と Mac の登録も Xcode が行う)。
-# プロファイルを手で用意しない場合に、最初に一度だけ使う
+# Build the helper with Xcode automatic signing (Xcode also fetches the profile and registers the Mac).
+# Use this once, up front, if you are not preparing a profile by hand
 #   make corehid TEAM=XXXXXXXXXX
 corehid:
 	TEAM="$(TEAM)" ./corehid/build.sh

@@ -1,6 +1,6 @@
-# GitHub Release の配布物 (署名なし) をそのまま包む。ビルドしないので Rust も Xcode も要らない。
-# daemon が動かすのは `sudo key-remapper install --sign` が署名して root 所有の場所に置いたコピーで、
-# store の中身は変えない。
+# Wraps the (unsigned) GitHub Release artifacts as-is. Nothing is built, so neither Rust nor Xcode is needed.
+# The daemon runs the copy that `sudo key-remapper install --sign` signs and places in a root-owned location;
+# the store contents are never modified.
 {
   lib,
   stdenvNoCC,
@@ -18,12 +18,12 @@ stdenvNoCC.mkDerivation {
       if release.hash != null then
         release.hash
       else
-        throw "key-remapper v${release.version} の Release はまだありません (nix/release.json の hash が未設定)。key-remapper-src を使ってください";
+        throw "There is no Release for key-remapper v${release.version} yet (the hash in nix/release.json is not set). Use key-remapper-src instead";
   };
 
   dontConfigure = true;
   dontBuild = true;
-  # strip などで署名 (アドホック) やバンドルを壊さない
+  # Do not let strip and the like break the (ad-hoc) signature or the bundle
   dontFixup = true;
 
   installPhase = ''
@@ -39,7 +39,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   meta = {
-    description = "macOS 用のキーリマッパー (Karabiner-Elements の代わり)";
+    description = "Key remapper for macOS (an alternative to Karabiner-Elements)";
     homepage = "https://github.com/aoki-taquan/key-remapper";
     license = with lib.licenses; [
       mit

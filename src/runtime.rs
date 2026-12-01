@@ -1,5 +1,5 @@
-//! daemon / standalone 共通の実行時処理。エンジンの出力を出力先に流し、
-//! タイマー・設定の再読み込み・終了処理を受け持つ。すべてメインスレッドで動く。
+//! Runtime shared by daemon and standalone. Feeds engine output to the output sink and handles
+//! timers, config reloading, and shutdown. Everything runs on the main thread.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ pub fn install_signals() {
     }
 }
 
-/// symlink の先が差し替わった場合も拾えるよう、解決後のパスと mtime/サイズで比較する。
+/// Compares the resolved path and mtime/size so a changed symlink target is also detected.
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub struct Stamp(Option<(PathBuf, SystemTime, u64)>);
 
@@ -52,14 +52,14 @@ pub fn load_or_empty(path: &Path, loader: &Loader) -> Arc<Config> {
     match loader(path) {
         Ok(c) => Arc::new(c),
         Err(e) => {
-            log!("{e:#}\n設定を直すまで変換しません (保存すれば自動で再読み込み)");
+            log!("{e:#}\nRemapping is disabled until the config is fixed (it reloads automatically on save)");
             Arc::new(config::parse("").unwrap())
         }
     }
 }
 
 type EffectFn = Box<dyn FnMut(&Out)>;
-/// 設定を読み込む関数。daemon ではユーザー権限の子プロセスで読む
+/// Function that loads the config. The daemon reads it in a child process with user privileges
 pub type Loader = Arc<dyn Fn(&Path) -> anyhow::Result<Config> + Send + Sync>;
 type ReloadHook = Box<dyn FnMut(&mut Runtime)>;
 
@@ -79,7 +79,7 @@ pub struct Runtime {
     loader: Loader,
     loading: bool,
     reload_tx: Option<crate::macos::MainSender<anyhow::Result<Config>>>,
-    /// 状態 (トグル・変数・一時停止) の保存先と、最後に保存した内容
+    /// Where state (toggles, variables, pause) is saved, and what was last saved
     state_path: Option<PathBuf>,
     saved: Persist,
 }
@@ -88,7 +88,7 @@ thread_local! {
     static RT: RefCell<Option<Runtime>> = const { RefCell::new(None) };
 }
 
-/// メインスレッドの Runtime に触る。再入 (コールバック中のコールバック) では None
+/// Accesses the main thread's Runtime. None on reentry (a callback within a callback)
 pub fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
     RT.with(|rt| {
         let mut g = rt.try_borrow_mut().ok()?;
@@ -133,13 +133,13 @@ impl Runtime {
             with(|rt| rt.on_timer());
         });
         with(|rt| rt.timer = Some(timer));
-        // 設定の監視・シグナル・終了要求
+        // Config watching, signals, and shutdown requests
         crate::macos::add_timer(0.5, || {
             with(|rt| rt.housekeeping());
         });
     }
 
-    /// 状態を path に保存するようにし、前回保存した状態があれば戻す
+    /// Saves state to path from now on, and restores previously saved state if any
     pub fn enable_persist(&mut self, path: PathBuf) {
         if let Some(p) = load_state(&path) {
             let outs = self.engine.restore(&p);
@@ -147,11 +147,11 @@ impl Runtime {
             let p = self.engine.persist();
             if p != Persist::default() {
                 log!(
-                    "前回の状態を戻しました (レイヤー: {:?}、変数: {} 個{})",
+                    "Restored previous state (layers: {:?}, variables: {}{})",
                     p.toggled,
                     p.vars.len(),
                     if p.paused {
-                        "、一時停止中。`key-remapper resume` で再開"
+                        ", paused; run `key-remapper resume` to resume"
                     } else {
                         ""
                     }
@@ -171,8 +171,8 @@ impl Runtime {
         match save_state(path, &now) {
             Ok(()) => self.saved = now,
             Err(e) => {
-                log!("状態を保存できません ({}): {e}", path.display());
-                // 失敗し続けてもログを埋めないよう、同じ内容では再試行しない
+                log!("Cannot save state ({}): {e}", path.display());
+                // Do not retry with the same content, so repeated failures do not flood the log
                 self.saved = now;
             }
         }
@@ -236,7 +236,7 @@ impl Runtime {
         self.reload_requested = true;
     }
 
-    /// 設定を別スレッドで読み込み、終わったら main スレッドで反映する
+    /// Loads the config on another thread and applies it on the main thread when done
     pub fn reload(&mut self) {
         if self.loading {
             self.reload_requested = true;
@@ -258,12 +258,12 @@ impl Runtime {
                     hook(self);
                     self.on_reload = Some(hook);
                 }
-                log!("設定を再読み込みしました");
+                log!("Reloaded config");
             }
             Err(e) => {
-                log!("設定の再読み込みに失敗 (前の設定のまま): {e:#}");
+                log!("Config reload failed (keeping previous config): {e:#}");
                 let first = format!("{e:#}").lines().next().unwrap_or("").to_string();
-                (self.effects)(&Out::Notify(format!("設定エラー: {first}")));
+                (self.effects)(&Out::Notify(format!("Config error: {first}")));
             }
         }
     }
@@ -271,10 +271,7 @@ impl Runtime {
     fn housekeeping(&mut self) {
         self.save_state();
         if TERM.load(Ordering::SeqCst) || self.exit_requested.is_some() {
-            let reason = self
-                .exit_requested
-                .take()
-                .unwrap_or_else(|| "シグナルを受けました".into());
+            let reason = self.exit_requested.take().unwrap_or_else(|| "Received signal".into());
             self.shutdown(&reason);
         }
         let now = stamp(&self.cfg_path);
@@ -287,23 +284,23 @@ impl Runtime {
     }
 
     fn shutdown(&mut self, reason: &str) -> ! {
-        log!("終了します: {reason}");
+        log!("Exiting: {reason}");
         self.save_state();
         let outs = self.engine.reset();
         self.apply(outs);
         if let Some(mut f) = self.on_shutdown.take() {
             f(self);
         }
-        // exit code 0 = launchd は再起動しない (KeepAlive.SuccessfulExit = false)
+        // exit code 0 = launchd does not restart (KeepAlive.SuccessfulExit = false)
         std::process::exit(0);
     }
 }
 
-// ---- 状態の保存 -------------------------------------------------------------------------
+// ---- State persistence ----------------------------------------------------------------
 
 const MAX_STATE_BYTES: u64 = 64 * 1024;
 
-/// 状態の保存先。root (daemon) は root 所有のインストール先、それ以外はユーザーのディレクトリ
+/// Where state is saved: the root-owned install directory for root (daemon), otherwise the user's directory
 pub fn default_state_path() -> Option<PathBuf> {
     if unsafe { libc::geteuid() } == 0 {
         return Some(Path::new(crate::install::SYSTEM_DIR).join("state.json"));
@@ -328,13 +325,13 @@ fn load_state(path: &Path) -> Option<Persist> {
     match serde_json::from_str(&text) {
         Ok(p) => Some(p),
         Err(e) => {
-            log!("保存した状態を読めないので無視します ({}): {e}", path.display());
+            log!("Ignoring unreadable saved state ({}): {e}", path.display());
             None
         }
     }
 }
 
-/// 一時ファイルに書いてから置き換える (途中で落ちても壊れたファイルを残さない)
+/// Writes to a temp file and then replaces (a crash midway leaves no corrupt file)
 fn save_state(path: &Path, p: &Persist) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -355,9 +352,9 @@ fn save_state(path: &Path, p: &Persist) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// キー/ポインタの出力を送り、それ以外 (副作用など) を返す。
-/// キーの変化ごとに送る: まとめて送ると、1 回の処理の中で押して離したキー
-/// (単押し・tap・マクロ) が最終状態に埋もれて消えてしまう。
+/// Sends key/pointer output and returns everything else (effects etc.).
+/// Sends one report per key change: batching would lose keys pressed and released within
+/// a single pass (alone keys, taps, macros), since they vanish in the final state.
 pub fn send_to_output(out: &mut dyn Output, outs: Vec<Out>) -> Vec<Out> {
     let mut rest = Vec::new();
     for o in outs {
@@ -400,7 +397,7 @@ pub fn status_json(rt: &Runtime) -> serde_json::Value {
     })
 }
 
-// ---- 副作用 (ユーザー権限で実行) ---------------------------------------------------------
+// ---- Effects (run with user privileges) ---------------------------------------------------
 
 pub fn exec_effect(kind: &str, arg: &str) {
     let mut cmd = match kind {
@@ -428,7 +425,7 @@ pub fn exec_effect(kind: &str, arg: &str) {
             c
         }
         other => {
-            log!("不明な effect: {other}");
+            log!("Unknown effect: {other}");
             return;
         }
     };
@@ -439,7 +436,7 @@ pub fn exec_effect(kind: &str, arg: &str) {
                 let _ = child.wait();
             });
         }
-        Err(e) => log!("{kind} の実行に失敗: {e}"),
+        Err(e) => log!("{kind} failed: {e}"),
     }
 }
 
@@ -458,7 +455,7 @@ mod tests {
     use crate::keys::{self, Usage};
     use crate::output::Reports;
 
-    /// レポートを送るたびに記録する出力
+    /// Output that records every report sent
     #[derive(Default)]
     struct Recorder {
         reports: Reports,
@@ -492,7 +489,7 @@ mod tests {
         r.key(keys::LEFT_COMMAND, true);
         r.flush();
         r.sent.clear();
-        // 単押しの解放: ⌘ を離す → 英数を押す → 英数を離す (1 回の処理で出る)
+        // Releasing an alone key: release ⌘ -> press Eisuu -> release Eisuu (emitted in one pass)
         let rest = send_to_output(
             &mut r,
             vec![
@@ -513,11 +510,7 @@ mod tests {
         );
         assert_eq!(rest, vec![Out::Notify("x".into())]);
         assert_eq!(r.sent.len(), 3, "{:?}", r.sent);
-        assert!(
-            r.sent[1].contains(&eisuu.id),
-            "英数の押下が送られていない: {:?}",
-            r.sent
-        );
+        assert!(r.sent[1].contains(&eisuu.id), "Eisuu press was not sent: {:?}", r.sent);
     }
 
     #[test]

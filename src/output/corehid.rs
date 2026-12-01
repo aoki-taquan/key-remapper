@@ -1,23 +1,23 @@
-//! CoreHID (HIDVirtualDevice) による自作の仮想キーボード/マウス。
+//! Our own virtual keyboard/mouse built on CoreHID (HIDVirtualDevice).
 //!
-//! CoreHID は Swift の API なので、仮想デバイスは別プロセスの helper
-//! (`corehid/` の Swift 製 `key-remapper-vhid.app`) が持つ。helper には
-//! `com.apple.developer.hid.virtual.device` を含むプロビジョニングプロファイルが必要。
+//! CoreHID is a Swift API, so the virtual device is owned by a separate helper process
+//! (the Swift `key-remapper-vhid.app` in `corehid/`). The helper needs a provisioning profile
+//! that includes `com.apple.developer.hid.virtual.device`.
 //!
-//! helper は daemon (root) が直接起動する。こうすると出力がユーザーのプロセスを通らないので、
-//! ログイン画面 (ログアウト後・ユーザー切り替え) でも変換が効く:
+//! The daemon (root) launches the helper directly. Output then never passes through a user process,
+//! so remapping also works at the login window (after logout or during user switching):
 //!
 //!   daemon (root) ──stdin/stdout── helper
 //!
-//! root から仮想デバイスを作れない環境では、ユーザーのセッションで動く agent が起動して中継する:
+//! Where the virtual device cannot be created from root, an agent running in the user's session launches it and relays:
 //!
-//!   daemon (root) ──[RELAY_SOCKET]── agent (ユーザー) ──stdin/stdout── helper
+//!   daemon (root) ──[RELAY_SOCKET]── agent (user) ──stdin/stdout── helper
 //!
-//! daemon → helper: [種別 u8][長さ u16 LE][レポート]
-//!   種別 0 = 初期化 (vendor id u32 LE, product id u32 LE)。agent が読んで helper を起動する
-//!   種別 1=キーボード 2=consumer 3=top case 4=apple vendor keyboard 5=ポインティング
-//!   種別 9 = 中継は不要 (daemon が直接 helper を動かしている)
-//! helper → daemon: 1 行ごとの状態 ("ready keyboard" / "ready pointing" / "error ...")
+//! daemon → helper: [type u8][length u16 LE][report]
+//!   type 0 = init (vendor id u32 LE, product id u32 LE). The agent reads it and launches the helper
+//!   type 1=keyboard 2=consumer 3=top case 4=apple vendor keyboard 5=pointing
+//!   type 9 = relay not needed (the daemon is running the helper directly)
+//! helper → daemon: one status line at a time ("ready keyboard" / "ready pointing" / "error ...")
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -34,8 +34,8 @@ use crate::keys::Usage;
 pub const HELPER_NAME: &str = "key-remapper-vhid";
 pub const RELAY_SOCKET: &str = "/var/run/key-remapper-vhid.sock";
 
-/// helper の場所: 実行ファイルと同じディレクトリの .app の中。
-/// キー入力がすべて流れる先なので、設定などから別の場所を指定させない
+/// Helper location: inside the .app in the same directory as the executable.
+/// All keystrokes flow through it, so do not allow another location to be specified (e.g. via config)
 pub fn find_helper() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     [
@@ -61,9 +61,9 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
     (unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
 }
 
-// ---- daemon 側 -----------------------------------------------------------------
+// ---- daemon side -------------------------------------------------------------
 
-/// helper への書き込み先: daemon が直接起動した helper の stdin か、agent との中継ソケット
+/// Where writes to the helper go: stdin of a helper the daemon launched directly, or the relay socket to the agent
 enum Sink {
     Direct(ChildStdin),
     Relay(UnixStream),
@@ -77,7 +77,7 @@ impl Sink {
         }
     }
 
-    /// 閉じる。直接起動した helper は stdin が閉じると終了する
+    /// Close. A directly launched helper exits when its stdin is closed
     fn close(self) {
         if let Sink::Relay(s) = self {
             let _ = s.shutdown(std::net::Shutdown::Both);
@@ -87,18 +87,18 @@ impl Sink {
 
 #[derive(Default)]
 struct Shared {
-    /// (世代, 書き込み先)。古い接続の後始末が新しい接続を消さないよう世代で区別する
+    /// (generation, writer). Generations keep cleanup of an old connection from removing a new one
     conn: Mutex<Option<(u64, Sink)>>,
     generation: AtomicU64,
     keyboard_ready: AtomicBool,
     pointing_ready: AtomicBool,
     resync: AtomicBool,
-    /// daemon (root) が直接起動した helper につながっている
+    /// Connected to a helper launched directly by the daemon (root)
     direct: AtomicBool,
 }
 
 impl Shared {
-    /// 新しい書き込み先に切り替える (古い方は閉じる)。戻り値はその世代
+    /// Switch to a new writer (closing the old one). Returns its generation
     fn attach(&self, sink: Sink, direct: bool) -> u64 {
         let g_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let old = self.conn.lock().unwrap().replace((g_id, sink));
@@ -115,7 +115,7 @@ impl Shared {
         self.generation.load(Ordering::SeqCst) == g_id
     }
 
-    /// その世代がまだ使われていれば外す。外したら true
+    /// Remove the writer if that generation is still current. Returns true if removed
     fn detach(&self, g_id: u64) -> bool {
         let mut g = self.conn.lock().unwrap();
         if g.as_ref().is_none_or(|(id, _)| *id != g_id) {
@@ -130,13 +130,13 @@ impl Shared {
         true
     }
 
-    /// helper からの状態の 1 行
+    /// A status line from the helper
     fn on_line(&self, line: &str) {
         match line.trim() {
             "ready keyboard" => {
                 self.keyboard_ready.store(true, Ordering::SeqCst);
                 self.resync.store(true, Ordering::SeqCst);
-                crate::log!("corehid: 仮想キーボードの準備ができました");
+                crate::log!("corehid: virtual keyboard is ready");
             }
             "ready pointing" => self.pointing_ready.store(true, Ordering::SeqCst),
             other => {
@@ -147,7 +147,7 @@ impl Shared {
     }
 }
 
-/// 種別 9: 「daemon が直接 helper を動かしているので中継は要らない」
+/// Type 9: "the daemon is running the helper directly, so no relay is needed"
 const KIND_NOT_NEEDED: u8 = 9;
 
 pub struct CoreHid {
@@ -156,8 +156,8 @@ pub struct CoreHid {
 }
 
 impl CoreHid {
-    /// helper を daemon (root) から直接起動する。起動できない環境なら agent からの中継を待つ。
-    /// 直接動いていれば、出力がユーザーのプロセスを通らないのでログイン画面でも使える
+    /// Launch the helper directly from the daemon (root). Where that is not possible, wait for a relay from the agent.
+    /// When running directly, output never passes through a user process, so it also works at the login window
     pub fn start(helper: PathBuf, vendor_id: u64, product_id: u64, allowed_uids: Vec<u32>) -> std::io::Result<Self> {
         Self::start_at(Path::new(RELAY_SOCKET), helper, vendor_id, product_id, allowed_uids)
     }
@@ -177,7 +177,7 @@ impl CoreHid {
         Ok(out)
     }
 
-    /// agent からの接続を待ち受ける
+    /// Listen for connections from the agent
     fn listen(path: &Path, vendor_id: u64, product_id: u64, allowed_uids: Vec<u32>) -> std::io::Result<Self> {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path)?;
@@ -192,14 +192,14 @@ impl CoreHid {
                     let uid = peer_uid(&stream);
                     if !uid.is_some_and(|u| u == 0 || allowed_uids.contains(&u)) {
                         crate::ipc::log_rate_limited(&reject_log, || {
-                            format!("corehid: 許可されていないユーザー (uid={uid:?}) からの接続を拒否しました")
+                            format!("corehid: rejected connection from unauthorized user (uid={uid:?})")
                         });
                         continue;
                     }
-                    // キー入力がそのまま流れる経路なので、uid だけでなく署名も確かめる (agent 以外は拒否)
+                    // Keystrokes flow directly over this path, so check the signature as well as the uid (reject anything but the agent)
                     if !crate::macos::codesign::peer_is_same_program(&stream) {
                         crate::ipc::log_rate_limited(&reject_log, || {
-                            "corehid: 署名が key-remapper と一致しない接続を拒否しました".into()
+                            "corehid: rejected connection whose signature does not match key-remapper".into()
                         });
                         continue;
                     }
@@ -216,9 +216,9 @@ impl CoreHid {
                     if s.write_all(&frame(0, &init)).is_err() {
                         continue;
                     }
-                    // 新しい helper が来たら古い方は捨てる
+                    // When a new helper connects, drop the old one
                     let my_gen = sh.attach(Sink::Relay(s), false);
-                    crate::log!("corehid: agent (helper) が接続しました");
+                    crate::log!("corehid: agent (helper) connected");
                     let sh2 = sh.clone();
                     std::thread::spawn(move || {
                         let mut reader = BufReader::new(reader);
@@ -229,7 +229,7 @@ impl CoreHid {
                             sh2.on_line(&line);
                         }
                         if sh2.detach(my_gen) {
-                            crate::log!("corehid: helper との接続が切れました");
+                            crate::log!("corehid: lost connection to helper");
                         }
                     });
                 }
@@ -255,8 +255,8 @@ impl CoreHid {
     }
 }
 
-/// daemon から helper を起動し続ける。続けて失敗したら (root から仮想デバイスを作れない環境)、
-/// agent 経由の中継に任せて、たまにだけやり直す
+/// Keep launching the helper from the daemon. After repeated failures (virtual device cannot be created from root),
+/// leave it to the relay via the agent and retry only occasionally
 fn direct_forever(sh: &Shared, helper: &Path, vid: u32, pid: u32) {
     let mut fails = 0u32;
     loop {
@@ -264,14 +264,14 @@ fn direct_forever(sh: &Shared, helper: &Path, vid: u32, pid: u32) {
         let ok = direct_once(sh, helper, vid, pid, fails < 3);
         if ok {
             fails = 0;
-            crate::log!("corehid: helper が終了しました。起動し直します");
+            crate::log!("corehid: helper exited; restarting");
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
         fails += 1;
         if fails == 3 {
             crate::log!(
-                "corehid: root からは仮想デバイスを作れないようです。agent 経由で動かします (5 分ごとにやり直します)"
+                "corehid: the virtual device cannot be created from root; running via the agent instead (retrying every 5 minutes)"
             );
         }
         let wait: u64 = if fails >= 3 { 300 } else { 2 };
@@ -280,7 +280,7 @@ fn direct_forever(sh: &Shared, helper: &Path, vid: u32, pid: u32) {
     }
 }
 
-/// 1 回起動して終わるまで面倒を見る。仮想キーボードを作れたら true
+/// Launch once and supervise until it exits. Returns true if the virtual keyboard was created
 fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) -> bool {
     let child = Command::new(helper)
         .args(["--vendor-id", &vid.to_string(), "--product-id", &pid.to_string()])
@@ -292,7 +292,7 @@ fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) ->
         Ok(c) => c,
         Err(e) => {
             if verbose {
-                crate::log!("corehid: helper を起動できません ({}): {e}", helper.display());
+                crate::log!("corehid: cannot launch helper ({}): {e}", helper.display());
             }
             return false;
         }
@@ -304,14 +304,17 @@ fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) ->
     while let Ok(Some(line)) = crate::ipc::read_line_limited(&mut reader, 1024) {
         if my_gen.is_none() {
             if line.trim() == "ready keyboard" {
-                // 仮想キーボードができてから切り替える (できなければ agent 経由のまま)
+                // Switch over only once the virtual keyboard exists (otherwise stay on the agent relay)
                 let g_id = sh.attach(Sink::Direct(stdin.take().unwrap()), true);
-                crate::log!("corehid: daemon から helper を直接起動しました ({})", helper.display());
+                crate::log!(
+                    "corehid: launched helper directly from the daemon ({})",
+                    helper.display()
+                );
                 sh.on_line(&line);
                 my_gen = Some(g_id);
             } else if verbose {
                 let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
-                crate::log!("corehid helper (直接起動): {t}");
+                crate::log!("corehid helper (direct): {t}");
             }
             continue;
         }
@@ -326,7 +329,7 @@ fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) ->
     if let Some(g) = my_gen
         && sh.detach(g)
     {
-        crate::log!("corehid: 直接起動した helper との接続が切れました");
+        crate::log!("corehid: lost connection to the directly launched helper");
     }
     my_gen.is_some()
 }
@@ -394,10 +397,10 @@ impl Output for CoreHid {
     }
 }
 
-// ---- agent 側 (中継) ---------------------------------------------------------------
+// ---- agent side (relay) ------------------------------------------------------
 
-/// daemon に接続して helper を起動し、切れたら作り直す。戻らない (専用スレッドで呼ぶ)。
-/// helper は agent と同じディレクトリ (root 所有のインストール先) にあるものだけを起動する
+/// Connect to the daemon and launch the helper, recreating it when disconnected. Never returns (call on a dedicated thread).
+/// Only launches the helper located in the same directory as the agent (the root-owned install location)
 pub fn relay_forever(helper: Option<PathBuf>) -> ! {
     let mut warned = false;
     let mut not_needed = false;
@@ -406,9 +409,9 @@ pub fn relay_forever(helper: Option<PathBuf>) -> ! {
         let started = std::time::Instant::now();
         match relay_once(Path::new(RELAY_SOCKET), helper.as_deref()) {
             Ok(false) => {
-                // daemon が直接動かしている。様子だけ見に行く
+                // The daemon is running it directly; just check back periodically
                 if !not_needed {
-                    crate::log!("corehid: daemon が helper を直接動かしているので中継は不要です");
+                    crate::log!("corehid: the daemon is running the helper directly; no relay needed");
                     not_needed = true;
                 }
                 warned = false;
@@ -416,19 +419,19 @@ pub fn relay_forever(helper: Option<PathBuf>) -> ! {
             }
             Ok(true) => {
                 not_needed = false;
-                // すぐに終わった (helper が仮想デバイスを作れなかったなど) なら間隔を空けていく
+                // If it exited quickly (e.g. the helper could not create the virtual device), back off
                 if started.elapsed() < Duration::from_secs(5) {
                     backoff = (backoff * 2).min(30);
-                    crate::log!("corehid: helper がすぐに終了しました。{backoff} 秒後にやり直します");
+                    crate::log!("corehid: helper exited immediately; retrying in {backoff} seconds");
                 } else {
                     backoff = 1;
-                    crate::log!("corehid: 中継が終了しました。再接続します");
+                    crate::log!("corehid: relay ended; reconnecting");
                 }
                 warned = false;
             }
             Err(e) => {
                 if !warned {
-                    crate::log!("corehid: 中継を開始できません ({e})。daemon の起動を待ちます");
+                    crate::log!("corehid: cannot start relay ({e}); waiting for the daemon to start");
                     warned = true;
                 }
                 not_needed = false;
@@ -439,7 +442,7 @@ pub fn relay_forever(helper: Option<PathBuf>) -> ! {
     }
 }
 
-/// 中継して終わったら Ok(true)。daemon に「不要」と言われたら Ok(false)
+/// Ok(true) after relaying until done. Ok(false) if the daemon says no relay is needed
 fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
     let mut sock = UnixStream::connect(path)?;
     let mut head = [0u8; 3];
@@ -451,12 +454,12 @@ fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
         return Ok(false);
     }
     if head[0] != 0 || len < 8 {
-        return Err(std::io::Error::other("初期化フレームが不正です"));
+        return Err(std::io::Error::other("invalid init frame"));
     }
     let vid = u32::from_le_bytes(init[0..4].try_into().unwrap());
     let pid = u32::from_le_bytes(init[4..8].try_into().unwrap());
     let Some(helper) = helper else {
-        return Err(std::io::Error::other("CoreHID の helper がインストールされていません"));
+        return Err(std::io::Error::other("the CoreHID helper is not installed"));
     };
 
     let mut child = Command::new(helper)
@@ -464,13 +467,13 @@ fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    crate::log!("corehid: helper を起動しました ({})", helper.display());
+    crate::log!("corehid: launched helper ({})", helper.display());
     let mut stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let mut sock_w = sock.try_clone()?;
     let done = Arc::new(AtomicBool::new(false));
 
-    // helper → daemon (状態の行)
+    // helper → daemon (status lines)
     let d2 = done.clone();
     let up = std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -484,7 +487,7 @@ fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
         let _ = sock_w.shutdown(std::net::Shutdown::Both);
     });
 
-    // daemon → helper (レポート)
+    // daemon → helper (reports)
     let mut buf = [0u8; 4096];
     loop {
         if done.load(Ordering::SeqCst) {
@@ -533,7 +536,7 @@ mod tests {
         }
     }
 
-    /// [種別 1][長さ 67][report id 1, modifiers=shift, ...] が届いているか
+    /// Whether [type 1][length 67][report id 1, modifiers=shift, ...] arrived
     fn assert_shift_report(got: &Path) {
         std::thread::sleep(Duration::from_millis(300));
         let bytes = std::fs::read(got).unwrap_or_default();
@@ -541,7 +544,7 @@ mod tests {
         assert_eq!(&bytes[..6], &[1, 67, 0, 1, 0x02, 0]);
     }
 
-    /// daemon 側 → agent の中継 → helper (偽物のシェルスクリプト) まで通す
+    /// End to end: daemon side → agent relay → helper (a fake shell script)
     #[test]
     fn relay_end_to_end() {
         let dir = std::env::temp_dir().join(format!("krm-relay-{}", std::process::id()));
@@ -556,12 +559,15 @@ mod tests {
         std::thread::spawn(move || relay_once(&s2, Some(&h)));
         wait_ready(&out);
         if !crate::macos::codesign::self_has_runtime() {
-            // hardened runtime 無しで署名されたもの (このテストバイナリ) は agent として受け付けない
-            assert!(!out.ready(), "署名を満たさない接続が受け付けられた");
+            // Something signed without hardened runtime (this test binary) is not accepted as the agent
+            assert!(
+                !out.ready(),
+                "a connection that does not satisfy the signature check was accepted"
+            );
             std::fs::remove_dir_all(&dir).ok();
             return;
         }
-        assert!(out.ready(), "helper の ready が届いていない");
+        assert!(out.ready(), "helper's ready line did not arrive");
         assert!(!out.root_only());
 
         out.key(crate::keys::LEFT_SHIFT, true);
@@ -570,7 +576,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// daemon が helper を直接起動する経路。動いているあいだは中継を断る
+    /// Path where the daemon launches the helper directly. Relays are refused while it is running
     #[test]
     fn direct_end_to_end() {
         let dir = std::env::temp_dir().join(format!("krm-direct-{}", std::process::id()));
@@ -581,7 +587,7 @@ mod tests {
 
         let mut out = CoreHid::start_at(&sock, helper, 0x05ac, 0x024f, vec![]).unwrap();
         wait_ready(&out);
-        assert!(out.ready(), "helper の ready が届いていない");
+        assert!(out.ready(), "helper's ready line did not arrive");
         assert!(out.root_only());
 
         out.key(crate::keys::LEFT_SHIFT, true);
@@ -591,7 +597,7 @@ mod tests {
         if crate::macos::codesign::self_has_runtime() {
             let s2 = sock.clone();
             let r = relay_once(&s2, None);
-            assert!(matches!(r, Ok(false)), "直接動いているのに中継を受け付けた: {r:?}");
+            assert!(matches!(r, Ok(false)), "relay accepted while running directly: {r:?}");
         }
         std::fs::remove_dir_all(&dir).ok();
     }

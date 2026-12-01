@@ -1,21 +1,21 @@
-# key-remapper 全機能の例
-# MacBook 内蔵キーボードに 40% 分割キーボードと同じ配列 (40per_keyboard.txt) を載せ、
-# その他の機能もひと通り使う。
+# key-remapper: every feature
+# Puts the same layout as a 40% split keyboard (40per_keyboard.txt) on a MacBook's built-in keyboard,
+# and exercises the other features along the way.
 
 [settings]
-tapping_term_ms = 200        # tap/hold の判定時間
-quick_tap_ms = 150           # tap 直後にもう一度押して押し続けると tap 側のキーリピート
-combo_term_ms = 40           # 同時押しとみなす間隔
+tapping_term_ms = 200        # tap/hold decision time
+quick_tap_ms = 150           # tap, then press and hold again to auto-repeat the tap key
+combo_term_ms = 40           # max gap for keys to count as pressed together
 tap_dance_term_ms = 200
-alone_timeout_ms = 1000      # これより長く押したら「単押し」ではない
+alone_timeout_ms = 1000      # held longer than this, it is no longer "alone"
 leader_timeout_ms = 1000
 caps_word_timeout_ms = 5000
-mouse_speed = 4.0            # マウスキーの初速 (px / 16ms)
+mouse_speed = 4.0            # initial mouse-key speed (px / 16ms)
 mouse_max_speed = 24.0
-mouse_accel_ms = 600         # 最高速に達するまでの時間
+mouse_accel_ms = 600         # time to reach max speed
 scroll_interval_ms = 50
-emergency_exit = ["left_control", "spacebar", "escape"]  # 同時押しで即終了 (デバイスの占有を解放)
-backend = "auto"             # auto / vhid (Karabiner のドライバ) / corehid
+emergency_exit = ["left_control", "spacebar", "escape"]  # press together to quit immediately (releases the devices)
+backend = "auto"             # auto / vhid (Karabiner's driver) / corehid
 
 [devices.internal]
 product = "Apple Internal Keyboard"
@@ -42,7 +42,7 @@ terminals = ['^com\.mitchellh\.ghostty$', '^com\.apple\.Terminal$']
 browsers = ['^com\.google\.Chrome$', '^company\.thebrowser\.Browser$']
 
 # ---------------------------------------------------------------------------
-# base: すべてのキーボード共通
+# base: shared by all keyboards
 # ---------------------------------------------------------------------------
 
 [layers.base]
@@ -56,7 +56,7 @@ button4 = "cmd+open_bracket"
 button5 = "cmd+close_bracket"
 
 # ---------------------------------------------------------------------------
-# 内蔵キーボードだけ 40% 配列 (device 条件で自動的に有効になるレイヤー)
+# 40% layout on the built-in keyboard only (a layer activated automatically by a device condition)
 # ---------------------------------------------------------------------------
 
 [layers.mac40]
@@ -126,7 +126,7 @@ m = "cmd+shift+m"
 comma = "cmd+shift+comma"
 period = "cmd+shift+period"
 slash = "cmd+shift+slash"
-# メディアキー
+# Media keys
 f1 = "display_brightness_decrement"
 f2 = "display_brightness_increment"
 f7 = "scan_previous_track"
@@ -137,7 +137,7 @@ f11 = "volume_decrement"
 f12 = "volume_increment"
 
 # ---------------------------------------------------------------------------
-# マウスキー (f16 で切り替え)。未定義のキーは無効にする
+# Mouse keys (toggled with f16). Undefined keys are disabled
 # ---------------------------------------------------------------------------
 
 [layers.mouse]
@@ -155,12 +155,12 @@ d = "button2"
 s = "button3"
 
 # ---------------------------------------------------------------------------
-# 条件付きレイヤー: 変数とアプリ
+# Conditional layers: variables and apps
 # ---------------------------------------------------------------------------
 
 [layers.game]
 when = { var = { game = "1" } }
-left_command = "left_command"   # ゲーム中は単押しで英数にしない
+left_command = "left_command"   # in games, tapping alone does not switch to eisuu
 right_command = "right_command"
 
 [layers.terminal]
@@ -168,17 +168,17 @@ when = { app = ["@terminals"] }
 f13 = "text:git status\n"
 
 # ---------------------------------------------------------------------------
-# ルール
+# Rules
 # ---------------------------------------------------------------------------
 
 [[rule]]
-description = "ブラウザで ctrl+tab / ctrl+shift+tab をタブ移動に"
+description = "ctrl+tab / ctrl+shift+tab switch tabs in browsers"
 from = "ctrl+j"
 to = "ctrl+tab"
 when = { app = ["@browsers"] }
 
 [[rule]]
-description = "日本語入力中だけ ctrl+; を全角スペースなどに使う例"
+description = "example: use ctrl+; for a full-width space etc. only while typing Japanese"
 from = "ctrl+semicolon"
 to = "shift+spacebar"
 when = { input_source = ['Kotoeri|Japanese'] }
@@ -189,10 +189,10 @@ to = "var_toggle:game"
 
 [[rule]]
 from = "ctrl+opt+cmd+n"
-to = "notify:key-remapper は動いています"
+to = "notify:key-remapper is running"
 
 # ---------------------------------------------------------------------------
-# 同時押し
+# Combos
 # ---------------------------------------------------------------------------
 
 [[combo]]
@@ -206,7 +206,7 @@ to = "layer:l2"
 when = { device = ["realforce"] }
 
 # ---------------------------------------------------------------------------
-# リーダーキー (f19 の後に続けて打つ)
+# Leader key (type a sequence after f19)
 # ---------------------------------------------------------------------------
 
 [leader]

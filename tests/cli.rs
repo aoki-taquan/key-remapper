@@ -1,11 +1,11 @@
-//! ビルドしたバイナリを実際に動かして確かめる (root やデバイスを使わない範囲)。
+//! Exercise the built binary directly (limited to what doesn't need root or devices).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn bin() -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_key-remapper"));
-    // 手元の設定や動いている daemon の影響を受けないように
+    // Isolate from the local config and any running daemon
     c.env_remove("KEY_REMAPPER_CONFIG").env("XDG_CONFIG_HOME", tmp("xdg"));
     c
 }
@@ -40,7 +40,7 @@ fn version_and_help() {
     let o = run(&["help"]);
     assert!(o.status.success());
     assert!(stdout(&o).contains("install") && stdout(&o).contains("--sign"));
-    // 引数なしはヘルプ
+    // No arguments prints help
     assert!(stdout(&run(&[])).contains("install"));
 }
 
@@ -86,7 +86,7 @@ fn keys_lists_karabiner_names() {
     assert!(o.status.success());
     let out = stdout(&o);
     for k in ["left_command", "japanese_eisuu", "play_or_pause", "button4"] {
-        assert!(out.contains(k), "{k} が一覧に無い");
+        assert!(out.contains(k), "{k} is missing from the list");
     }
 }
 
@@ -94,8 +94,8 @@ fn keys_lists_karabiner_names() {
 fn unknown_command_and_options_are_rejected() {
     let o = run(&["frobnicate"]);
     assert!(!o.status.success());
-    assert!(stderr(&o).contains("不明なコマンド"));
-    // 打ち間違えたオプションで、署名しないまま入れてしまわない
+    assert!(stderr(&o).contains("unknown command"));
+    // A mistyped option must not lead to an unsigned install
     let o = run(&["install", "--sgin"]);
     assert!(!o.status.success());
     assert!(stderr(&o).contains("--sgin"));
@@ -147,7 +147,7 @@ fn import_karabiner_converts_and_validates() {
     assert!(o.status.success(), "{}", stderr(&o));
     let toml = stdout(&o);
     assert!(toml.contains("caps_lock") && toml.contains("japanese_eisuu"), "{toml}");
-    // 変換結果がそのまま check を通ること
+    // The converted output must pass check as-is
     let out = d.join("config.toml");
     std::fs::write(&out, &toml).unwrap();
     let o = run(&["check", "--config", out.to_str().unwrap()]);
@@ -157,7 +157,7 @@ fn import_karabiner_converts_and_validates() {
 #[test]
 fn read_config_refuses_non_regular_files() {
     let d = tmp("rc");
-    // ディレクトリや FIFO は読まない (daemon がユーザー権限の子プロセスで読むときの防御)
+    // Refuse directories and FIFOs (defense for when the daemon reads via a child process running as the user)
     assert!(!run(&["__read-config", d.to_str().unwrap()]).status.success());
     let fifo = d.join("fifo");
     let _ = std::fs::remove_file(&fifo);

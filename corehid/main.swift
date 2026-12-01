@@ -1,12 +1,12 @@
-// key-remapper-vhid: CoreHID の HIDVirtualDevice で仮想キーボード/マウスを作る helper。
+// key-remapper-vhid: helper that creates a virtual keyboard/mouse with CoreHID's HIDVirtualDevice.
 //
-// key-remapper (daemon) から stdin でレポートを受け取り、そのまま仮想デバイスに流す。
-//   入力: [種別 u8][長さ u16 LE][レポート]
-//         種別 1..4 = キーボード系 (report id 付き), 5 = ポインティング
-//   出力 (stdout, 1 行ずつ): "ready keyboard" / "ready pointing" / "error ..."
+// Receives reports from key-remapper (daemon) on stdin and forwards them as-is to the virtual device.
+//   Input:  [type u8][length u16 LE][report]
+//           type 1..4 = keyboard reports (with report id), 5 = pointing
+//   Output (stdout, one line each): "ready keyboard" / "ready pointing" / "error ..."
 //
-// 実行には Apple から com.apple.developer.hid.virtual.device の承認を受けた
-// プロビジョニングプロファイルが必要 (build.sh 参照)。
+// Running it requires a provisioning profile with com.apple.developer.hid.virtual.device
+// approved by Apple (see build.sh).
 
 import CoreHID
 import Foundation
@@ -25,7 +25,7 @@ func argValue(_ name: String, _ def: UInt32) -> UInt32 {
     return def
 }
 
-// キーボード: Karabiner-DriverKit-VirtualHIDDevice と同じレポート構成
+// Keyboard: same report layout as Karabiner-DriverKit-VirtualHIDDevice
 //   report 1: modifiers(8bit) + reserved(8bit) + keyboard usage x32 (16bit)
 //   report 2: consumer usage x32 (16bit)
 //   report 3: apple vendor top case usage x32 (16bit)
@@ -60,7 +60,7 @@ let keyboardDescriptor: [UInt8] = [
     0xC0,
 ]
 
-// マウス: buttons x32 + X, Y, Wheel, AC Pan (相対値 8bit)
+// Mouse: buttons x32 + X, Y, Wheel, AC Pan (8-bit relative values)
 let pointingDescriptor: [UInt8] = [
     0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,             // Usage Page (GD), Usage (Mouse), Collection (Application)
     0x09, 0x01, 0xA1, 0x00,                         //   Usage (Pointer), Collection (Physical)
@@ -77,7 +77,7 @@ let pointingDescriptor: [UInt8] = [
 
 final class Delegate: HIDVirtualDeviceDelegate {
     func hidVirtualDevice(_ device: HIDVirtualDevice, receivedSetReportRequestOfType type: HIDReportType, id: HIDReportID?, data: Data) throws {
-        // LED などの出力レポートは無視
+        // Ignore output reports such as LEDs
     }
 
     func hidVirtualDevice(_ device: HIDVirtualDevice, receivedGetReportRequestOfType type: HIDReportType, id: HIDReportID?, maxSize: Int) throws -> Data {
@@ -85,8 +85,8 @@ final class Delegate: HIDVirtualDeviceDelegate {
     }
 }
 
-// この helper を誰でも起動できると、任意のプロセスが仮想キーボード経由でキー入力を注入できてしまう。
-// そこで親プロセスが「自分と同じチームの証明書で署名された key-remapper」かを確かめる。
+// If anyone could launch this helper, any process could inject keystrokes through the virtual keyboard.
+// So verify that the parent process is key-remapper signed with a certificate from the same team as us.
 func signingTeam(_ code: SecStaticCode) -> String? {
     var info: CFDictionary?
     guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
@@ -103,14 +103,14 @@ func parentIsTrusted() -> Bool {
     let reqText = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"com.a-taquan.key-remapper\""
     var req: SecRequirement?
     guard SecRequirementCreateWithString(reqText as CFString, [], &req) == errSecSuccess, let req else { return false }
-    // 確認の途中で親が終了して PID が使い回されていないかを、前後の getppid() で確かめる
+    // Compare getppid() before and after to make sure the parent did not exit and have its PID reused during the check
     let ppid = getppid()
     guard ppid > 1 else { return false }
     var parent: SecCode?
     let attrs = [kSecGuestAttributePid: NSNumber(value: ppid)] as CFDictionary
     guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &parent) == errSecSuccess, let parent else { return false }
     guard SecCodeCheckValidity(parent, [], req) == errSecSuccess else { return false }
-    // 親も hardened runtime 付きであること (DYLD_* でコードを注入された key-remapper を弾く)
+    // The parent must also have hardened runtime (rejects a key-remapper with code injected via DYLD_*)
     var parentStatic: SecStaticCode?
     guard SecCodeCopyStaticCode(parent, [], &parentStatic) == errSecSuccess, let parentStatic else { return false }
     var info: CFDictionary?
@@ -120,15 +120,15 @@ func parentIsTrusted() -> Bool {
     return getppid() == ppid
 }
 
-// install が署名を確かめるための起動確認。プロファイルや entitlement が合わなければ、
-// ここに来る前に macOS が強制終了する (仮想デバイスは作らない)
+// Launch check used by install to verify the signature. If the provisioning profile or entitlement does not match,
+// macOS kills the process before it gets here (no virtual device is created)
 if CommandLine.arguments.contains("--probe") {
     say("ok")
     exit(0)
 }
 
 if !parentIsTrusted() {
-    say("error 親プロセスが同じチームの証明書で署名された key-remapper ではないため起動しません (sudo key-remapper install --sign で入れ直してください)")
+    say("error refusing to start: parent process is not key-remapper signed with a certificate from the same team (reinstall with sudo key-remapper install --sign)")
     exit(1)
 }
 
@@ -144,7 +144,7 @@ let kbProps = HIDVirtualDevice.Properties(
     product: "key-remapper Virtual Keyboard"
 )
 guard let keyboard = HIDVirtualDevice(properties: kbProps) else {
-    say("error HIDVirtualDevice (keyboard) を作れません。entitlement (com.apple.developer.hid.virtual.device) が必要です")
+    say("error cannot create HIDVirtualDevice (keyboard); the entitlement com.apple.developer.hid.virtual.device is required")
     exit(1)
 }
 await keyboard.activate(delegate: delegate)
@@ -162,7 +162,7 @@ if let pointing {
     await pointing.activate(delegate: delegate)
     say("ready pointing")
 } else {
-    say("error HIDVirtualDevice (pointing) を作れません")
+    say("error cannot create HIDVirtualDevice (pointing)")
 }
 
 var buf: [UInt8] = []

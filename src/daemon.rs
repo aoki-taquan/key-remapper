@@ -1,5 +1,5 @@
-//! daemon モード (root で動く)。物理デバイスを占有し、仮想キーボード/マウスに出力する。
-//! 最前面アプリ・入力ソースは agent から受け取り、シェル実行などは agent に頼む。
+//! daemon mode (runs as root). Seizes physical devices and outputs to a virtual keyboard/mouse.
+//! Receives the frontmost app and input source from the agent, and delegates shell commands etc. to the agent.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -17,10 +17,10 @@ use crate::macos::{self, hid};
 use crate::output::{Output, corehid, vhid};
 use crate::runtime::{self, Runtime};
 
-/// 画面の前にいるのがインストールしたユーザーか。ログイン画面のあいだは false。
-/// false のあいだは、シェル実行などをユーザーの agent に頼まず、アプリ条件も使わない
+/// Whether the installing user is at the console. false while at the login window.
+/// While false, shell commands etc. are not delegated to the user's agent and app conditions are not used
 static USER_PRESENT: AtomicBool = AtomicBool::new(true);
-/// agent から最後に届いた最前面アプリ・入力ソース (ユーザーが戻ったら戻す)
+/// Last frontmost app and input source received from the agent (restored when the user returns)
 static LAST_CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
 
 fn set_user_present(rt: &mut Runtime, present: bool) {
@@ -33,9 +33,9 @@ fn set_user_present(rt: &mut Runtime, present: bool) {
     rt.engine.set_context(ctx);
 }
 
-/// 画面の前の状況から (インストールしたユーザーがいるか, 物理デバイスを占有してよいか) を決める。
-/// `console` は画面の前のユーザー (ログイン画面なら None)。ログイン画面では、出力が root だけで
-/// 完結しているとき (ユーザーのプロセスにキー入力を通さないとき) に限って占有する
+/// Decides (is the installing user present, may physical devices be seized) from who is at the console.
+/// `console` is the console user (None at the login window). At the login window, seize only when output
+/// is handled entirely by root (no keystrokes pass through user processes)
 pub fn console_gate(allowed: &[u32], console: Option<u32>, root_only: bool) -> (bool, bool) {
     let present = allowed.is_empty() || console.is_some_and(|u| allowed.contains(&u));
     let ok = present || (console.is_none() && root_only);
@@ -52,18 +52,18 @@ pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
 
 fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
     let s = &cfg.settings;
-    // helper は daemon と同じ root 所有のディレクトリにあるものだけを使う (設定からは変えられない)
+    // Only use the helper in the daemon's root-owned directory (not configurable)
     let helper = corehid::find_helper();
     let want = match s.backend {
         BackendKind::Auto => {
-            // 自作 (CoreHID) を優先し、無ければ Karabiner のドライバ
+            // Prefer our own (CoreHID), otherwise the Karabiner driver
             if helper.is_some() {
                 BackendKind::CoreHid
             } else if vhid::available() {
                 BackendKind::Vhid
             } else {
                 bail!(
-                    "仮想デバイスがありません。Karabiner-DriverKit-VirtualHIDDevice を入れるか、CoreHID の helper ({}) を用意してください。\nドライバなしで使うなら `key-remapper standalone` を使ってください",
+                    "No virtual device available. Install Karabiner-DriverKit-VirtualHIDDevice or provide the CoreHID helper ({}).\nTo run without a driver, use `key-remapper standalone`",
                     corehid::HELPER_NAME
                 );
             }
@@ -73,9 +73,9 @@ fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
     Ok(match want {
         BackendKind::CoreHid => {
             let Some(h) = helper else {
-                bail!("CoreHID の helper ({}) が見つかりません", corehid::HELPER_NAME)
+                bail!("CoreHID helper ({}) not found", corehid::HELPER_NAME)
             };
-            log!("出力: CoreHID ({})", h.display());
+            log!("Output: CoreHID ({})", h.display());
             Box::new(corehid::CoreHid::start(
                 h,
                 s.virtual_keyboard.0,
@@ -85,17 +85,17 @@ fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
         }
         _ => {
             if unsafe { libc::geteuid() } != 0 {
-                log!("警告: vhid は root で動かす必要があります (sudo key-remapper install)");
+                log!("Warning: vhid must run as root (sudo key-remapper install)");
             }
-            log!("出力: Karabiner-DriverKit-VirtualHIDDevice");
+            log!("Output: Karabiner-DriverKit-VirtualHIDDevice");
             Box::new(vhid::Vhid::start(s.virtual_keyboard))
         }
     })
 }
 
-/// 設定はユーザーの権限で動かした子プロセスに読ませる。root のままユーザーの用意した
-/// パス (シンボリックリンク) をたどると、root しか読めないファイルの内容がログに出てしまうため。
-/// 読み込みが終わらない場合 (FIFO など) に備えて時間制限も付ける
+/// The config is read by a child process running with the user's privileges. Following a user-supplied
+/// path (symlink) as root could leak the contents of root-only files into the log.
+/// A time limit guards against reads that never finish (FIFOs etc.)
 fn user_loader(uid: Option<u32>) -> runtime::Loader {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
@@ -108,7 +108,7 @@ fn user_loader(uid: Option<u32>) -> runtime::Loader {
         let gid = unsafe {
             let pw = libc::getpwuid(uid);
             if pw.is_null() {
-                bail!("uid {uid} のユーザーが見つかりません");
+                bail!("No user found for uid {uid}");
             }
             (*pw).pw_gid
         };
@@ -142,7 +142,7 @@ fn user_loader(uid: Option<u32>) -> runtime::Loader {
                 let _ = child.kill();
                 let _ = child.wait();
                 bail!(
-                    "設定の読み込みが終わりません (5 秒で打ち切りました): {}",
+                    "Config read did not finish (aborted after 5 seconds): {}",
                     path.display()
                 );
             }
@@ -153,7 +153,7 @@ fn user_loader(uid: Option<u32>) -> runtime::Loader {
         if !status.success() {
             bail!("{}", err.trim().trim_start_matches("error: "));
         }
-        let text = String::from_utf8(text).map_err(|_| anyhow::anyhow!("設定ファイルが UTF-8 ではありません"))?;
+        let text = String::from_utf8(text).map_err(|_| anyhow::anyhow!("Config file is not UTF-8"))?;
         crate::config::load_text(path, &text)
     })
 }
@@ -161,29 +161,29 @@ fn user_loader(uid: Option<u32>) -> runtime::Loader {
 pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     runtime::install_signals();
     log!(
-        "key-remapper {} daemon 起動 (config: {})",
+        "key-remapper {} daemon started (config: {})",
         env!("CARGO_PKG_VERSION"),
         cfg_path.display()
     );
     let loader = user_loader(allow_uids.first().copied().filter(|u| *u != 0));
     if allow_uids.is_empty() {
-        log!("警告: --allow-uid が無いので、設定を root の権限で読みます");
+        log!("Warning: no --allow-uid, so the config is read with root privileges");
     }
     let cfg = runtime::load_or_empty(&cfg_path, &loader);
     if !macos::codesign::self_has_runtime() {
         log!(
-            "警告: このバイナリは hardened runtime 付きで署名されていません。agent との接続を受け付けられないので\n  `sudo key-remapper install --sign` で入れ直してください"
+            "Warning: this binary is not signed with the hardened runtime, so it cannot accept agent connections.\n  Reinstall with `sudo key-remapper install --sign`"
         );
     }
     let out = make_output(&cfg, &allow_uids)?;
 
-    // root の daemon ではダイアログは出ない (agent が出す)。一覧への登録だけ行う
+    // The root daemon cannot show the dialog (the agent does). Only register in the list
     let perms = macos::check_permissions(true, false);
     if !perms.input_monitoring {
-        log!("入力監視の権限がまだありません。agent がログイン中のユーザーに許可を求めます");
+        log!("Input Monitoring not yet granted. The agent will ask the logged-in user for permission");
     }
 
-    // IPC (agent と CLI)
+    // IPC (agent and CLI)
     let server_slot: Rc<RefCell<Option<Server>>> = Default::default();
     let slot = server_slot.clone();
     let tx = macos::main_queue(move |ev: ServerEvent| {
@@ -198,7 +198,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     Runtime::install("daemon", cfg_path, cfg.clone(), out, move |o| {
         if let Some((kind, arg)) = runtime::effect_parts(o) {
             if !USER_PRESENT.load(Ordering::SeqCst) {
-                log!("ログイン画面なので {kind} は実行しません");
+                log!("At the login window; not running {kind}");
                 return;
             }
             let n = server.broadcast(
@@ -209,8 +209,8 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
                 },
             );
             if n == 0 {
-                // 引数 (コマンドの中身) は書かない: ログに秘密が残らないように
-                log!("agent が接続していないため {kind} を実行できませんでした");
+                // Do not log arguments (command contents) so no secrets end up in the log
+                log!("Could not run {kind}: agent is not connected");
             }
         }
     });
@@ -231,8 +231,8 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         rt.set_on_shutdown(|_| hid::release_all());
     });
 
-    // 物理デバイス: 出力 (仮想キーボード) の準備ができてから占有する。
-    // 先に占有すると、出力できないままキーボードが効かなくなるため。
+    // Physical devices: seize only after the output (virtual keyboard) is ready.
+    // Seizing first would leave the keyboard dead with no way to output.
     let started = Rc::new(RefCell::new(false));
     let grabbing = Rc::new(RefCell::new(false));
     let mut retry_tick: u64 = 0;
@@ -240,9 +240,9 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     let mut warned_perm = false;
-    // 画面の前にいるのがインストールしたユーザーのときだけ占有する。別のユーザー (ファストユーザスイッチ)
-    // の入力を、このユーザーの設定で変換したり、このユーザーのプロセス (agent / helper) に通したりしないため。
-    // ログイン画面 (誰も前にいない) は、出力が root だけで完結しているときに限って占有する
+    // Seize only while the installing user is at the console, so another user's input (fast user switching)
+    // is neither remapped with this user's config nor passed through this user's processes (agent / helper).
+    // At the login window (nobody at the console), seize only when output is handled entirely by root
     let allowed = allow_uids.clone();
     let mut console_ok = true;
     let mut present = true;
@@ -261,11 +261,11 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
                 log!(
                     "{}",
                     match (now_ok, now_present) {
-                        (true, true) => "画面の前のユーザーが戻りました",
-                        (true, false) => "ログイン画面でも変換を続けます",
+                        (true, true) => "The console user is back",
+                        (true, false) => "Continuing to remap at the login window",
                         (false, _) if console.is_none() =>
-                            "ログイン画面になりました。出力が agent 経由なので占有を止めます",
-                        (false, _) => "別のユーザーになったので占有を止めます",
+                            "Switched to the login window. Output goes through the agent, so releasing devices",
+                        (false, _) => "Switched to another user; releasing devices",
                     }
                 );
             }
@@ -274,7 +274,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         if !warned_perm && hid::permission_missing() {
             warned_perm = true;
             log!(
-                "入力監視の権限が無いためキーボードを占有できません。\n  システム設定 > プライバシーとセキュリティ > 入力監視 で次を許可してください (許可すると自動で開始します): {exe}"
+                "Cannot seize keyboards without Input Monitoring permission.\n  Allow the following in System Settings > Privacy & Security > Input Monitoring (it starts automatically once allowed): {exe}"
             );
         }
         let Some(ready) = runtime::with(|rt| rt.out.ready()) else {
@@ -286,21 +286,21 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
             *g = true;
             if !*started.borrow() {
                 *started.borrow_mut() = true;
-                log!("出力の準備ができたので物理デバイスを占有します");
+                log!("Output is ready; seizing physical devices");
                 start_hid();
             } else {
-                log!("出力が復帰したので物理デバイスを占有し直します");
+                log!("Output recovered; seizing physical devices again");
                 runtime::with(|rt| rt.request_reload());
             }
         } else if ready && *g {
-            // 権限が後から許可された場合などに備えて、開けていないデバイスを開き直す
+            // Retry devices that failed to open, e.g. in case permission was granted later
             retry_tick += 1;
             if retry_tick.is_multiple_of(8) && hid::retry_unopened() > 0 {
-                log!("開けていなかったデバイスを開きました");
+                log!("Opened previously unopened devices");
             }
         } else if !ready && *g {
             *g = false;
-            log!("出力が使えなくなったので物理デバイスを解放します");
+            log!("Output unavailable; releasing physical devices");
             hid::release_all();
             runtime::with(|rt| {
                 let outs = rt.engine.reset();
@@ -358,29 +358,29 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
             server.send(
                 id,
                 &Msg::Ok {
-                    message: "再読み込みを要求しました".into(),
+                    message: "Reload requested".into(),
                 },
             );
         }
         Msg::Pause => {
             let outs = rt.engine.set_paused(true);
             rt.apply(outs);
-            log!("一時停止しました");
+            log!("Paused");
             server.send(
                 id,
                 &Msg::Ok {
-                    message: "一時停止しました (キーはそのまま通ります)".into(),
+                    message: "Paused (keys pass through unchanged)".into(),
                 },
             );
         }
         Msg::Resume => {
             let outs = rt.engine.set_paused(false);
             rt.apply(outs);
-            log!("再開しました");
+            log!("Resumed");
             server.send(
                 id,
                 &Msg::Ok {
-                    message: "再開しました".into(),
+                    message: "Resumed".into(),
                 },
             );
         }
@@ -400,16 +400,16 @@ mod tests {
     #[test]
     fn console_gate_decides_who_gets_remapped() {
         let me = [501];
-        // インストールしたユーザーが前にいる: 出力の種類によらず占有する
+        // Installing user at the console: seize regardless of output type
         assert_eq!(console_gate(&me, Some(501), false), (true, true));
         assert_eq!(console_gate(&me, Some(501), true), (true, true));
-        // ログイン画面: root だけで完結する出力なら占有する (ユーザーとしては扱わない)
+        // Login window: seize if output is handled entirely by root (not treated as the user)
         assert_eq!(console_gate(&me, None, true), (false, true));
         assert_eq!(console_gate(&me, None, false), (false, false));
-        // 別のユーザー: 出力の種類によらず占有しない
+        // Another user: never seize, regardless of output type
         assert_eq!(console_gate(&me, Some(502), true), (false, false));
         assert_eq!(console_gate(&me, Some(502), false), (false, false));
-        // --allow-uid なし (手で起動した場合): 常に占有する
+        // No --allow-uid (started manually): always seize
         assert_eq!(console_gate(&[], None, false), (true, true));
         assert_eq!(console_gate(&[], Some(502), false), (true, true));
     }

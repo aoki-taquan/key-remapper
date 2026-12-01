@@ -1,5 +1,5 @@
-//! エンジンのタイムラインテスト。
-//! 出力は "+a" (押下) / "-a" (解放) / "shell:..." のような文字列で比較する。
+//! Timeline tests for the engine.
+//! Output is compared as strings such as "+a" (press) / "-a" (release) / "shell:...".
 
 use super::*;
 use crate::config::{DeviceInfo, parse};
@@ -75,7 +75,7 @@ impl T {
     fn tap(&mut self, n: &str) -> &mut Self {
         self.down(n).up(n)
     }
-    /// 時間を進め、その間に来るべきタイマーをすべて処理する
+    /// Advance time, firing every timer that comes due along the way
     fn wait(&mut self, ms: u64) -> &mut Self {
         let end = self.t + ms;
         while let Some(d) = self.e.deadline() {
@@ -208,14 +208,14 @@ fn rule_respects_optional_and_app() {
         t.take(),
         "+left_shift +right_control -right_control +left_command +left_arrow -left_arrow -left_command +right_control -right_control -left_shift"
     );
-    // ctrl+h は shift が optional でないのでマッチしない
+    // ctrl+h does not match because shift is not optional
     t.down("left_shift")
         .down("caps_lock")
         .tap("h")
         .up("caps_lock")
         .up("left_shift");
     assert_eq!(t.take(), "+left_shift +right_control +h -h -right_control -left_shift");
-    // 他のアプリではそのまま
+    // Passed through unchanged in other apps
     t.app("com.apple.Terminal");
     t.down("caps_lock").tap("a").up("caps_lock");
     assert_eq!(t.take(), "+right_control +a -a -right_control");
@@ -256,10 +256,10 @@ fn tap_hold_hold_by_timeout_activates_layer() {
 #[test]
 fn tap_hold_buffers_and_keeps_order_on_fast_roll() {
     let mut t = T::new(LAYERS);
-    // timeout モード: space を離すのが先なら tap。順序を保って再生される
+    // timeout mode: if space is released first it is a tap; events replay in order
     t.down("spacebar").wait(30).down("a").wait(20).up("spacebar").up("a");
     assert_eq!(t.take(), "+spacebar +a -spacebar -a");
-    // space を押したまま g を押して離し、timeout 前に space を離した → tap (timeout モード)
+    // Hold space, press and release g, release space before the timeout -> tap (timeout mode)
     t.wait(500).down("spacebar").tap("g").up("spacebar");
     assert_eq!(t.take(), "+spacebar +g -g -spacebar");
 }
@@ -278,10 +278,10 @@ fn hold_on_other_key_press() {
 #[test]
 fn permissive_hold() {
     let mut t = T::new(LAYERS);
-    // f を押したまま j を押して離す → hold (shift+j)
+    // Hold f, press and release j -> hold (shift+j)
     t.down("f").tap("j").up("f");
     assert_eq!(t.take(), "+left_shift +j -j -left_shift");
-    // ロール (f↓ j↓ f↑ j↑) → tap
+    // Roll (f down, j down, f up, j up) -> tap
     t.wait(500).down("f").down("j").up("f").up("j");
     assert_eq!(t.take(), "+f +j -f -j");
 }
@@ -311,7 +311,7 @@ fn alone_with_layer_hold() {
 #[test]
 fn layer_release_order_is_robust() {
     let mut t = T::new(LAYERS);
-    // nav で h を押したまま nav を離しても、h の解放は left_arrow を離す
+    // Even if nav is released while h is held, releasing h releases left_arrow
     t.down("right_command").down("h").up("right_command").up("h");
     assert_eq!(t.take(), "+left_arrow -left_arrow");
 }
@@ -369,12 +369,12 @@ fn tap_dance() {
     assert_eq!(t.take(), "+escape -escape");
     t.tap("q").tap("q").tap("q");
     assert_eq!(t.take(), "shell:echo 3");
-    // 押しっぱなしで term 経過 → その段のアクションを押し続ける
+    // Held past the term -> that step's action stays pressed
     t.down("q").wait(300);
     assert_eq!(t.take(), "+q");
     t.up("q");
     assert_eq!(t.take(), "-q");
-    // 別キーで中断
+    // Interrupted by another key
     t.tap("q").tap("a");
     assert_eq!(t.take(), "+q -q +a -a");
 }
@@ -393,10 +393,10 @@ fn sticky_modifier() {
     assert_eq!(t.take(), "+a -a -left_shift");
     t.tap("a");
     assert_eq!(t.take(), "+a -a");
-    // 押したまま使えば普通の shift
+    // Used while held, it is a plain shift
     t.down("left_shift").tap("a").tap("b").up("left_shift");
     assert_eq!(t.take(), "+left_shift +a -a +b -b -left_shift");
-    // 2 回押すと解除
+    // Pressing it twice cancels it
     t.tap("left_shift").tap("left_shift");
     assert_eq!(t.take(), "+left_shift -left_shift");
 }
@@ -595,7 +595,7 @@ fn pointer_passthrough_with_device_settings() {
 fn emergency_exit() {
     let mut t = T::new("");
     t.down("left_control").down("spacebar").down("escape");
-    // 終了前に押下中のキーをすべて離す
+    // Release every pressed key before exiting
     assert_eq!(t.take(), "+left_control +spacebar -spacebar -left_control exit");
 }
 
@@ -675,7 +675,7 @@ fn unplug_clears_raw_keys_for_emergency_exit() {
     let o = t.e.remove_device(DEV);
     t.record(o);
     t.take();
-    // 別のデバイスで space + esc を押しても非常口にはならない
+    // space + esc on a different device does not trigger the emergency exit
     for n in ["spacebar", "escape"] {
         let o = t.e.handle(
             In::Key {
@@ -751,7 +751,7 @@ fn persist_roundtrip_and_reload_keeps_toggles() {
     assert_eq!(p.vars.get("lock").map(String::as_str), Some("1"));
     assert!(!p.paused);
 
-    // 別のエンジン (再起動後) に戻す
+    // Restore into a different engine (after a restart)
     let mut t2 = T::new(cfg);
     let outs = t2.e.restore(&p);
     t2.record(outs);
@@ -759,7 +759,7 @@ fn persist_roundtrip_and_reload_keeps_toggles() {
     assert_eq!(t2.take(), "+left_arrow -left_arrow");
     assert_eq!(t2.e.persist(), p);
 
-    // 設定の再読み込みでレイヤーの番号が変わっても、名前で引き継ぐ
+    // Layers carry over by name even if a config reload changes their indices
     let c = Arc::new(
         parse(
             r#"
@@ -778,7 +778,7 @@ fn persist_roundtrip_and_reload_keeps_toggles() {
     t2.tap("h");
     assert_eq!(t2.take(), "+left_arrow -left_arrow");
 
-    // 消えたレイヤーは外れる / 知らない名前は無視する
+    // Removed layers are dropped / unknown names are ignored
     let outs = t2.e.set_config(Arc::new(parse("[layers.base]\n").unwrap()));
     t2.record(outs);
     assert!(t2.e.persist().toggled.is_empty());

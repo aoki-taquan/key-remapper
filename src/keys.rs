@@ -1,9 +1,9 @@
-//! キー名テーブル。
+//! Key name table.
 //!
-//! すべてのキーは HID usage (page, id) で表す。名前は Karabiner-Elements の
-//! `key_code` / `consumer_key_code` などに揃えてあり、よく使う別名も受け付ける。
-//! キーボードページのキーには macOS の virtual keycode (kVK_*) も持たせてあり、
-//! イベントタップ (standalone) モードで使う。
+//! Every key is represented as a HID usage (page, id). Names follow Karabiner-Elements'
+//! `key_code` / `consumer_key_code` and so on, and common aliases are accepted too.
+//! Keyboard-page keys also carry their macOS virtual keycode (kVK_*), which is used
+//! in event tap (standalone) mode.
 
 use std::fmt;
 
@@ -37,7 +37,7 @@ impl Usage {
         }
     }
 
-    /// hidutil の UserKeyMapping 形式
+    /// hidutil UserKeyMapping format
     pub fn hidutil(self) -> u64 {
         ((self.page as u64) << 32) | self.id as u64
     }
@@ -54,12 +54,12 @@ impl Usage {
         self.page == PAGE_BUTTON
     }
 
-    /// HID キーボードレポートの modifier ビット
+    /// Modifier bit in the HID keyboard report
     pub fn modifier_bit(self) -> u8 {
         if self.is_modifier() { 1 << (self.id - 0xE0) } else { 0 }
     }
 
-    /// 左右を区別しない修飾キーの種類
+    /// Modifier kind, without left/right distinction
     pub fn mod_class(self) -> Mods {
         if self.is_fn() {
             return Mods::FN;
@@ -322,9 +322,9 @@ pub fn by_vk(vk: u16) -> Option<Usage> {
     KEYS.iter().find(|k| k.vk == Some(vk)).map(|k| k.usage)
 }
 
-// ---- 修飾キーの種類 ---------------------------------------------------------------
+// ---- Modifier kinds --------------------------------------------------------------
 
-/// 修飾キーの集合 (左右は区別しない)。
+/// A set of modifiers (left/right not distinguished).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Mods(pub u8);
 
@@ -363,7 +363,7 @@ impl Mods {
     }
 }
 
-/// 修飾キー名 → 出力に使う usage (cmd → left_command, right_cmd → right_command)
+/// Modifier name -> usage used for output (cmd -> left_command, right_cmd -> right_command)
 pub fn modifier_usage(name: &str) -> Option<Usage> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
         "cmd" | "command" | "left_command" | "left_cmd" | "left_gui" => LEFT_COMMAND,
@@ -379,7 +379,7 @@ pub fn modifier_usage(name: &str) -> Option<Usage> {
     })
 }
 
-// ---- CGEventFlags (standalone モード用) ------------------------------------------
+// ---- CGEventFlags (for standalone mode) ------------------------------------------
 
 pub const FLAG_SHIFT: u64 = 0x0002_0000;
 pub const FLAG_CONTROL: u64 = 0x0004_0000;
@@ -389,7 +389,7 @@ pub const FLAG_NUMPAD: u64 = 0x0020_0000;
 pub const FLAG_FN: u64 = 0x0080_0000;
 pub const FLAG_NONCOALESCED: u64 = 0x0000_0100;
 
-/// 押下中の修飾キーから CGEventFlags を作る。
+/// Build CGEventFlags from the currently pressed modifiers.
 pub fn flags_for(pressed: impl Iterator<Item = Usage>) -> u64 {
     let mut f = FLAG_NONCOALESCED;
     for u in pressed {
@@ -409,7 +409,7 @@ pub fn flags_for(pressed: impl Iterator<Item = Usage>) -> u64 {
     f
 }
 
-/// flagsChanged の flags から、その修飾キー (vk) が押下中かを返す。修飾キーでなければ None。
+/// From flagsChanged flags, return whether that modifier (vk) is pressed. None if it is not a modifier.
 pub fn modifier_pressed(vk: u16, flags: u64) -> Option<bool> {
     let bit = match vk {
         55 => 0x0008,
@@ -426,7 +426,7 @@ pub fn modifier_pressed(vk: u16, flags: u64) -> Option<bool> {
     Some(flags & bit != 0)
 }
 
-/// そのキーを実際に押したとき macOS が付けるフラグ (矢印キーの fn/numpad など)。
+/// Flags macOS adds when the key is actually pressed (e.g. fn/numpad on arrow keys).
 pub fn implicit_flags(vk: u16) -> u64 {
     match vk {
         123..=126 => FLAG_FN | FLAG_NUMPAD,
@@ -436,7 +436,7 @@ pub fn implicit_flags(vk: u16) -> u64 {
     }
 }
 
-/// US 配列で ASCII 1 文字を打つためのキーと Shift の要否。
+/// The key, and whether Shift is needed, to type one ASCII character on a US layout.
 pub fn ascii_key(c: char) -> Option<(Usage, bool)> {
     let lower = |id| Some((Usage::kb(id), false));
     let upper = |id| Some((Usage::kb(id), true));

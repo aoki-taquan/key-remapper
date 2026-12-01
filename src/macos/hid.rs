@@ -1,6 +1,6 @@
-//! 物理デバイスの検出と占有 (seize)。値の変化をエンジンの入力イベントに変換する。
+//! Detecting and seizing physical devices. Converts value changes into engine input events.
 //!
-//! すべてメインスレッドの run loop 上で動く。
+//! Everything runs on the main thread's run loop.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,7 @@ struct Entry {
     grab: Grab,
     opened: bool,
     pressed: HashSet<Usage>,
-    /// 前回開けなかった理由 (同じ失敗を何度もログに出さないため)
+    /// Why the last open failed (so the same failure is not logged repeatedly)
     last_err: Option<IOReturn>,
 }
 
@@ -68,14 +68,12 @@ fn open(e: &mut Entry, dev: DevId) {
     let r = unsafe { IOHIDDeviceOpen(e.device, opt) };
     if r != kIOReturnSuccess {
         let why = match r {
-            kIOReturnExclusiveAccess => {
-                "他のアプリが占有しています (Karabiner-Elements が起動していませんか?)".to_string()
-            }
-            kIOReturnNotPermitted => "入力監視 (Input Monitoring) の権限がありません".to_string(),
+            kIOReturnExclusiveAccess => "another app has seized it (is Karabiner-Elements running?)".to_string(),
+            kIOReturnNotPermitted => "Input Monitoring permission is not granted".to_string(),
             other => format!("IOReturn {:#x}", other as u32),
         };
         if e.last_err != Some(r) {
-            crate::log!("device: {} を開けません: {why}", e.info.label());
+            crate::log!("device: cannot open {}: {why}", e.info.label());
         }
         e.last_err = Some(r);
         e.opened = false;
@@ -92,12 +90,12 @@ fn open(e: &mut Entry, dev: DevId) {
     e.opened = true;
     e.last_err = None;
     crate::log!(
-        "device: {} を{}",
+        "device: {}: {}",
         e.info.label(),
         if e.grab == Grab::Seize {
-            "占有しました"
+            "seized"
         } else {
-            "監視します (クリックのみ)"
+            "monitoring clicks only"
         }
     );
 }
@@ -115,7 +113,7 @@ fn close(e: &mut Entry) {
         IOHIDDeviceClose(e.device, kIOHIDOptionsTypeNone);
     }
     e.opened = false;
-    // 閉じている間の解放は届かないので、押下中の記録を捨てる (次の押下が消えないように)
+    // Releases are not delivered while closed, so drop the held-key records (so the next press is not lost)
     e.pressed.clear();
 }
 
@@ -171,7 +169,7 @@ extern "C" fn on_removed(ctx: *mut c_void, _result: IOReturn, _sender: *mut c_vo
     super::guard("hid removed", || removed(dev));
 }
 
-/// サービスの終了通知 (開いていない・スケジュールしていないデバイスの取り外しもここで拾う)
+/// Service termination notification (also catches removal of devices that are not opened or scheduled)
 extern "C" fn on_terminated(_refcon: *mut c_void, iter: IoIterator) {
     super::guard("hid terminated", || {
         loop {
@@ -195,7 +193,7 @@ fn removed(dev: DevId) {
         s.by_registry.retain(|_, d| *d != dev);
         close(&mut e);
         unsafe { core_foundation_sys::base::CFRelease(e.device as _) };
-        crate::log!("device: {} が外れました", e.info.label());
+        crate::log!("device: {} was removed", e.info.label());
         Some(())
     });
     if removed.is_some() {
@@ -292,7 +290,7 @@ fn on_value_inner(dev: DevId, value: IOHIDValueRef) {
     }
 }
 
-/// デバイスの監視を始める。既に接続済みのものについても Added が呼ばれる。
+/// Start monitoring devices. Added is also called for devices that are already connected.
 pub fn start(decide: impl Fn(&DeviceInfo) -> Grab + 'static, handler: impl FnMut(HidEvent) + 'static) {
     STATE.with(|s| s.borrow_mut().decide = Some(Box::new(decide)));
     HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(handler)));
@@ -327,7 +325,7 @@ pub fn start(decide: impl Fn(&DeviceInfo) -> Grab + 'static, handler: impl FnMut
             std::ptr::null_mut(),
             &mut titer,
         );
-        // iterator を一度読み切らないと通知が来ない
+        // Notifications do not arrive until the iterator has been drained once
         loop {
             let svc = IOIteratorNext(titer);
             if svc == 0 {
@@ -338,7 +336,7 @@ pub fn start(decide: impl Fn(&DeviceInfo) -> Grab + 'static, handler: impl FnMut
     }
 }
 
-/// 設定変更後に占有の判断をやり直す。変わったデバイスの (DevId, info, grab) を返す。
+/// Re-evaluate seizing after a config change. Returns (DevId, info, grab) for devices that changed.
 pub fn regrab(decide: impl Fn(&DeviceInfo) -> Grab + 'static) -> Vec<(DevId, DeviceInfo, Grab)> {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -360,7 +358,7 @@ pub fn regrab(decide: impl Fn(&DeviceInfo) -> Grab + 'static) -> Vec<(DevId, Dev
     })
 }
 
-/// 開けていない (権限が無かったなど) デバイスを開き直す。新たに開けた数を返す
+/// Reopen devices that are not open (e.g. due to missing permission). Returns how many were newly opened
 pub fn retry_unopened() -> usize {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -375,7 +373,7 @@ pub fn retry_unopened() -> usize {
     })
 }
 
-/// 権限不足で開けなかったデバイスがあるか
+/// Whether any device failed to open due to missing permission
 pub fn permission_missing() -> bool {
     STATE.with(|s| {
         s.borrow()
@@ -385,7 +383,7 @@ pub fn permission_missing() -> bool {
     })
 }
 
-/// すべてのデバイスを解放する (終了時)
+/// Release all devices (on exit)
 pub fn release_all() {
     STATE.with(|s| {
         for e in s.borrow_mut().devs.values_mut() {

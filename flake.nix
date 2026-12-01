@@ -1,5 +1,5 @@
 {
-  description = "key-remapper: macOS 用のキーリマッパー";
+  description = "key-remapper: a key remapper for macOS";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -12,16 +12,16 @@
         "x86_64-darwin"
       ];
       forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      # Release の hash を埋めるまで (null の間) は、Release 版の package を出さない
+      # Until the Release hash is filled in (while it is null), do not expose the Release package
       released = (lib.importJSON ./nix/release.json).hash != null;
     in
     {
       packages = forAll (
         pkgs:
         let
-          # ソースからのビルド (Rust は Nix が用意する。CoreHID helper なし)
+          # Build from source (Nix provides Rust; no CoreHID helper)
           src = pkgs.callPackage ./nix/source.nix { };
-          # Release の配布物 (ビルドしない。CoreHID helper 入り)
+          # Release artifacts (not built locally; includes the CoreHID helper)
           bin = pkgs.callPackage ./nix/package.nix { };
         in
         {

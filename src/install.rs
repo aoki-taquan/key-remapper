@@ -1,10 +1,10 @@
-//! launchd への登録。
+//! Registration with launchd.
 //!
-//! - 通常 (`sudo key-remapper install`):
-//!   LaunchDaemon (root): `key-remapper daemon` … デバイスの占有と仮想キーボードへの出力
-//!   LaunchAgent (ユーザー): `key-remapper agent` … 最前面アプリ・入力ソースの通知とシェル実行
-//!   root で動くバイナリはユーザーが書き換えられない場所 (root 所有) にコピーする。
-//! - standalone (`key-remapper install --standalone`): ユーザーの LaunchAgent だけ。ドライバ不要。
+//! - Normal (`sudo key-remapper install`):
+//!   LaunchDaemon (root): `key-remapper daemon` … seizes devices and outputs to a virtual keyboard
+//!   LaunchAgent (user): `key-remapper agent` … reports the frontmost app / input source and runs shell commands
+//!   The binary that runs as root is copied to a root-owned location the user cannot modify.
+//! - standalone (`key-remapper install --standalone`): only a user LaunchAgent. No driver needed.
 
 use std::ffi::CStr;
 use std::os::unix::fs::PermissionsExt;
@@ -35,7 +35,7 @@ fn xml_escape(s: &str) -> String {
 }
 
 fn plist(label: &str, args: &[String], log: &Path, keep_alive_on_success: bool) -> String {
-    // daemon (root) のログには設定の内容などが出るので、ほかのユーザーに読ませない (umask 027)
+    // The daemon (root) log contains config contents etc., so keep it unreadable by other users (umask 027)
     let umask = if label == LABEL_DAEMON {
         "\n  <key>Umask</key>\n  <integer>23</integer>"
     } else {
@@ -49,7 +49,7 @@ fn plist(label: &str, args: &[String], log: &Path, keep_alive_on_success: bool) 
     let keep = if keep_alive_on_success {
         "<true/>".to_string()
     } else {
-        // 正常終了 (emergency_exit など) では再起動しない
+        // Don't restart after a successful exit (e.g. emergency_exit)
         "<dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>".to_string()
     };
     format!(
@@ -100,18 +100,16 @@ fn user_by_uid(uid: u32) -> Option<User> {
     }
 }
 
-/// sudo 経由なら元のユーザー、そうでなければ自分
+/// The invoking user when run via sudo, otherwise the current user
 fn target_user() -> Result<User> {
     let uid = std::env::var("SUDO_UID")
         .ok()
         .and_then(|u| u.parse().ok())
         .unwrap_or_else(|| unsafe { libc::getuid() });
     if uid == 0 {
-        bail!(
-            "root ユーザー用にはインストールできません。普段使うユーザーから `sudo key-remapper install` を実行してください"
-        );
+        bail!("cannot install for the root user; run `sudo key-remapper install` from your regular user account");
     }
-    user_by_uid(uid).context("ユーザー情報を取得できません")
+    user_by_uid(uid).context("could not get user information")
 }
 
 fn launchctl(args: &[&str]) -> std::process::Output {
@@ -121,7 +119,7 @@ fn launchctl(args: &[&str]) -> std::process::Output {
 fn bootstrap(domain: &str, plist: &Path, label: &str) -> Result<()> {
     let target = format!("{domain}/{label}");
     let _ = launchctl(&["bootout", &target]);
-    // bootout は終了を待たずに戻るので、消えるまで待つ (待たないと bootstrap が失敗する)
+    // bootout returns without waiting for the job to exit, so wait until it is gone (otherwise bootstrap fails)
     for _ in 0..50 {
         if !launchctl(&["print", &target]).status.success() {
             break;
@@ -137,18 +135,18 @@ fn bootstrap(domain: &str, plist: &Path, label: &str) -> Result<()> {
         last = String::from_utf8_lossy(&out.stderr).trim().to_string();
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
-    bail!("launchctl bootstrap {domain} 失敗: {last}")
+    bail!("launchctl bootstrap {domain} failed: {last}")
 }
 
 fn cpath(path: &Path) -> std::ffi::CString {
     std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap()
 }
 
-/// シンボリックリンクをたどらずに所有者を変える
+/// Change the owner without following symbolic links
 fn lchown(path: &Path, uid: u32, gid: u32) -> Result<()> {
     if unsafe { libc::lchown(cpath(path).as_ptr(), uid, gid) } != 0 {
         bail!(
-            "{} の所有者を変更できません: {}",
+            "cannot change the owner of {}: {}",
             path.display(),
             std::io::Error::last_os_error()
         );
@@ -159,27 +157,27 @@ fn lchown(path: &Path, uid: u32, gid: u32) -> Result<()> {
 const GID_WHEEL: u32 = 0;
 const GID_ADMIN: u32 = 80;
 
-/// root 所有のディレクトリを用意する。シンボリックリンクや別の種類のファイルなら中止する
-/// (root がユーザーの用意したリンクをたどって、別の場所の所有者を変えてしまわないように)
+/// Prepare a root-owned directory. Abort if it is a symbolic link or another kind of file
+/// (so root never follows a user-planted link and changes the owner of something elsewhere)
 fn ensure_root_dir(path: &Path, mode: u32, gid: u32) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
             bail!(
-                "{} がディレクトリではありません (シンボリックリンク?)。安全のため中止します",
+                "{} is not a directory (a symbolic link?); aborting for safety",
                 path.display()
             )
         }
         Ok(_) => {}
-        Err(_) => std::fs::create_dir(path).with_context(|| format!("{} を作れません", path.display()))?,
+        Err(_) => std::fs::create_dir(path).with_context(|| format!("cannot create {}", path.display()))?,
     }
     lchown(path, 0, gid)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
-/// ユーザーのホーム以下への書き込みは、そのユーザーの権限で動かした子プロセスに任せる。
-/// root のまま書くと、ユーザー (やそのユーザーで動くマルウェア) が仕込んだシンボリックリンクを
-/// たどって root 所有のファイルを書き換えたり所有者を変えたりできてしまうため
+/// Writes under the user's home directory are delegated to a child process running with that user's privileges.
+/// Writing as root would let a symbolic link planted by the user (or malware running as that user)
+/// redirect root into modifying root-owned files or changing their owner
 fn as_user(user: &User, args: &[&str], stdin: Option<&str>) -> Result<()> {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
@@ -197,16 +195,16 @@ fn as_user(user: &User, args: &[&str], stdin: Option<&str>) -> Result<()> {
     }
     let st = child.wait()?;
     if !st.success() {
-        bail!("ユーザー権限での処理に失敗しました: {}", args.join(" "));
+        bail!("operation running as the user failed: {}", args.join(" "));
     }
     Ok(())
 }
 
-/// `key-remapper __user-file write|mkdir|remove PATH` (install から、ユーザー権限で呼ばれる内部コマンド)
+/// `key-remapper __user-file write|mkdir|remove PATH` (internal command invoked by install with the user's privileges)
 pub fn user_file(op: &str, path: &Path) -> Result<()> {
     use std::io::Read;
     if unsafe { libc::geteuid() } == 0 {
-        bail!("内部コマンドを root で実行しないでください");
+        bail!("do not run this internal command as root");
     }
     match op {
         "mkdir" => std::fs::create_dir_all(path)?,
@@ -225,12 +223,12 @@ pub fn user_file(op: &str, path: &Path) -> Result<()> {
                 std::fs::remove_file(path)?;
             }
         }
-        other => bail!("不明な操作: {other}"),
+        other => bail!("unknown operation: {other}"),
     }
     Ok(())
 }
 
-/// root のログファイルを用意する (root:admin 0640。シンボリックリンクなら置き換える)
+/// Prepare the root log file (root:admin 0640; replaced if it is a symbolic link)
 fn ensure_root_log(path: &Path) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -242,7 +240,7 @@ fn ensure_root_log(path: &Path) -> Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o640)
         .open(path)
-        .with_context(|| format!("{} を開けません", path.display()))?;
+        .with_context(|| format!("cannot open {}", path.display()))?;
     use std::os::unix::io::AsRawFd;
     unsafe {
         libc::fchown(f.as_raw_fd(), 0, GID_ADMIN);
@@ -255,7 +253,7 @@ pub struct Plan {
     pub files: Vec<(PathBuf, String)>,
 }
 
-/// インストールする plist の内容 (dotfiles で管理したい場合は `--print` で出力)
+/// Contents of the plists to install (printed with `--print` if you manage them with dotfiles)
 fn plan(standalone: bool, config: Option<&Path>) -> Result<(Plan, Option<User>)> {
     let user = target_user()?;
     let cfg = config
@@ -316,19 +314,22 @@ pub fn print(standalone: bool, config: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// `install --sign` の指定
+/// Options for `install --sign`
 #[derive(Debug, Default)]
 pub struct SignOpts {
     pub identity: Option<String>,
     pub profile: Option<PathBuf>,
 }
 
-/// 署名用の一時ディレクトリ (ユーザーだけが書ける)。root はここから先へは署名を確かめてから進む
+/// Temporary directory for signing (writable only by the user). Root verifies the signature before using anything from it
 fn make_staging(user: &User) -> Result<PathBuf> {
     let mut tmpl = *b"/private/tmp/key-remapper-sign.XXXXXX\0";
     let p = unsafe { libc::mkdtemp(tmpl.as_mut_ptr() as *mut libc::c_char) };
     if p.is_null() {
-        bail!("一時ディレクトリを作れません: {}", std::io::Error::last_os_error());
+        bail!(
+            "cannot create a temporary directory: {}",
+            std::io::Error::last_os_error()
+        );
     }
     let dir = PathBuf::from(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
     lchown(&dir, user.uid, user.gid)?;
@@ -338,19 +339,19 @@ fn make_staging(user: &User) -> Result<PathBuf> {
 
 pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) -> Result<()> {
     if standalone && sign.is_some() {
-        bail!("--sign は daemon のインストール (sudo key-remapper install --sign) でだけ使えます");
+        bail!("--sign can only be used when installing the daemon (sudo key-remapper install --sign)");
     }
     let (p, user) = plan(standalone, config)?;
     let user = user.unwrap();
     let is_root = unsafe { libc::geteuid() } == 0;
     if !standalone && !is_root {
         bail!(
-            "daemon のインストールには root が必要です: sudo key-remapper install\n(ドライバなしで使うなら key-remapper install --standalone)"
+            "installing the daemon requires root: sudo key-remapper install\n(to run without a driver, use key-remapper install --standalone)"
         );
     }
     let exe = std::env::current_exe()?.canonicalize()?;
     if !standalone {
-        // root で動かすバイナリは root 所有の場所に置く (ユーザーが書き換えられないように)
+        // Put the binary that runs as root in a root-owned location (so the user cannot modify it)
         ensure_root_dir(Path::new(SYSTEM_DIR), 0o755, GID_WHEEL)?;
         let src_helper = crate::sign::find_source_helper(&exe);
         let mut staging = None;
@@ -370,7 +371,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
             }
             let argv: Vec<&str> = args.iter().map(String::as_str).collect();
             let res = as_user(&user, &argv, None);
-            // ここから先はユーザー (やそのユーザーで動くもの) に中身を差し替えさせない
+            // From here on, the user (or anything running as that user) must not be able to swap the contents
             lchown(&dir, 0, GID_WHEEL)?;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
             if res.is_err() {
@@ -381,7 +382,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
             let h = dir.join(crate::sign::HELPER_APP);
             if !std::fs::symlink_metadata(&b).is_ok_and(|m| m.is_file()) {
                 let _ = std::fs::remove_dir_all(&dir);
-                bail!("署名したファイルが見つかりません: {}", b.display());
+                bail!("signed file not found: {}", b.display());
             }
             let h_ok = std::fs::symlink_metadata(&h).is_ok_and(|m| m.is_dir());
             (b, h_ok.then_some(h))
@@ -391,11 +392,11 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         let bin = system_bin();
         let tmp = bin.with_extension("new");
         let _ = std::fs::remove_file(&tmp);
-        std::fs::copy(&src_bin, &tmp).with_context(|| format!("{} をコピーできません", src_bin.display()))?;
+        std::fs::copy(&src_bin, &tmp).with_context(|| format!("cannot copy {}", src_bin.display()))?;
         lchown(&tmp, 0, GID_WHEEL)?;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         std::fs::rename(&tmp, &bin)?;
-        // CoreHID helper があれば一緒に置く (root 所有で)。無ければ古いものを消す
+        // Install the CoreHID helper alongside it if present (root-owned); otherwise remove any old one
         let dst = Path::new(SYSTEM_DIR).join(crate::sign::HELPER_APP);
         if std::fs::symlink_metadata(&dst).is_ok() {
             std::fs::remove_dir_all(&dst).or_else(|_| std::fs::remove_file(&dst))?;
@@ -408,36 +409,36 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
                 .arg(&dst)
                 .status()?;
             if !(st.success() && own.success()) {
-                bail!("{} を置けません", dst.display());
+                bail!("cannot install {}", dst.display());
             }
             helper_ok = true;
         }
         if let Some(dir) = staging {
             let _ = std::fs::remove_dir_all(dir);
         }
-        // 置いたもの (root 所有になって、もう書き換えられないもの) の署名を確かめ直す
+        // Re-verify the signature of what was installed (now root-owned and no longer modifiable)
         if sign.is_some() && !crate::sign::verify_strict(&bin) {
             let _ = std::fs::remove_file(&bin);
             let _ = std::fs::remove_dir_all(&dst);
-            bail!("署名したはずの key-remapper の署名を確かめられません。中止しました");
+            bail!("could not verify the signature of the key-remapper binary that should have been signed; aborted");
         }
         let reason = crate::sign::check_installed(&bin, helper_ok.then_some(dst.as_path()))?;
         if let Some(why) = reason {
             eprintln!(
-                "警告: CoreHID の helper を使えないので外します: {why}
-  (Karabiner のドライバがあればそちらを使います。helper を使うなら `sudo key-remapper install --sign`)"
+                "warning: removing the CoreHID helper because it cannot be used: {why}
+  (the Karabiner driver will be used if present; to use the helper, run `sudo key-remapper install --sign`)"
             );
             let _ = std::fs::remove_dir_all(&dst);
         } else if helper_ok {
             println!("CoreHID helper: {}", dst.display());
         }
-        // daemon のログは admin だけが読める場所に置く
+        // Put the daemon log where only admins can read it
         ensure_root_dir(Path::new("/Library/Logs/key-remapper"), 0o750, GID_ADMIN)?;
         ensure_root_log(Path::new("/Library/Logs/key-remapper/daemon.log"))?;
-        println!("バイナリ: {}", bin.display());
+        println!("binary: {}", bin.display());
     } else if exe.starts_with("/nix/store") || exe.to_string_lossy().contains("/target/") {
         eprintln!(
-            "警告: {} は再ビルドでパスや署名が変わる場所です。権限を毎回取り直すことになるので、固定パスに置いたものから実行してください",
+            "warning: {} is in a location whose path or signature changes on rebuild, so permissions would have to be granted again each time; run it from a fixed path instead",
             exe.display()
         );
     }
@@ -463,7 +464,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
             std::fs::create_dir_all(path.parent().unwrap())?;
             std::fs::write(path, body)?;
         } else {
-            // /Library/LaunchDaemons (root 所有) への書き込み
+            // Write to /Library/LaunchDaemons (root-owned)
             std::fs::write(path, body)?;
             lchown(path, 0, GID_WHEEL)?;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))?;
@@ -483,14 +484,10 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         system_bin().display().to_string()
     };
     println!(
-        "\n起動しました ({} / ユーザー: {})。\n許可を求めるダイアログが出たら許可してください。出ない場合は\n  システム設定 > プライバシーとセキュリティ > 入力監視{} で「+」から次を追加:\n  {allow}\n  (Finder のダイアログで ⌘⇧G を押すとパスを直接入力できます)\n許可すると自動で動き始めます。",
+        "\nStarted ({} / user: {}).\nIf a permission dialog appears, allow it. If none appears, open\n  System Settings > Privacy & Security > Input Monitoring{}, click \"+\" and add:\n  {allow}\n  (press ⌘⇧G in the Finder dialog to type the path directly)\nIt starts working automatically once allowed.",
         if standalone { "standalone" } else { "daemon + agent" },
         user.name,
-        if standalone {
-            " と アクセシビリティ"
-        } else {
-            ""
-        }
+        if standalone { " (and Accessibility)" } else { "" }
     );
     Ok(())
 }
@@ -512,7 +509,7 @@ pub fn uninstall() -> Result<()> {
             continue;
         }
         if domain == "system" && !is_root {
-            eprintln!("daemon の削除には root が必要です: sudo key-remapper uninstall");
+            eprintln!("removing the daemon requires root: sudo key-remapper uninstall");
             continue;
         }
         let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
@@ -521,11 +518,11 @@ pub fn uninstall() -> Result<()> {
         } else {
             std::fs::remove_file(&path)?;
         }
-        println!("削除: {}", path.display());
+        println!("removed: {}", path.display());
     }
     if is_root && std::fs::symlink_metadata(SYSTEM_DIR).is_ok_and(|m| m.is_dir()) {
         std::fs::remove_dir_all(SYSTEM_DIR)?;
-        println!("削除: {SYSTEM_DIR}");
+        println!("removed: {SYSTEM_DIR}");
     }
     Ok(())
 }
@@ -544,18 +541,18 @@ pub fn restart() -> Result<()> {
         if launchctl(&["print", &target]).status.success() {
             let out = launchctl(&["kickstart", "-k", &target]);
             if out.status.success() {
-                println!("再起動: {target}");
+                println!("restarted: {target}");
                 done = true;
             } else {
                 eprintln!(
-                    "{target} を再起動できません (root が必要かもしれません): {}",
+                    "cannot restart {target} (root may be required): {}",
                     String::from_utf8_lossy(&out.stderr).trim()
                 );
             }
         }
     }
     if !done {
-        bail!("登録されている key-remapper が見つかりません");
+        bail!("no registered key-remapper found");
     }
     Ok(())
 }
@@ -574,7 +571,7 @@ mod tests {
             .unwrap();
         c.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
         let out = c.wait_with_output().unwrap();
-        assert!(out.status.success(), "plist として読めない:\n{body}");
+        assert!(out.status.success(), "not readable as a plist:\n{body}");
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
@@ -591,9 +588,9 @@ mod tests {
         assert_eq!(v["ProgramArguments"][3], "/tmp/a&b<c>.toml");
         assert_eq!(v["StandardErrorPath"], "/tmp/d&.log");
         assert_eq!(v["RunAtLoad"], true);
-        // 緊急終了 (exit 0) では起動し直さない
+        // Don't relaunch after an emergency exit (exit 0)
         assert_eq!(v["KeepAlive"]["SuccessfulExit"], false);
-        // daemon のログをほかのユーザーに読ませない (umask 027)
+        // Keep the daemon log unreadable by other users (umask 027)
         assert_eq!(v["Umask"], 23);
     }
 
@@ -613,7 +610,7 @@ mod tests {
     #[test]
     fn plan_points_daemon_at_root_owned_copy() {
         if unsafe { libc::geteuid() } == 0 || std::env::var_os("SUDO_UID").is_some() {
-            return; // テストはふつうのユーザーで動かす前提
+            return; // tests are expected to run as a regular user
         }
         let cfg = Path::new("/tmp/krm-test.toml");
         let (p, user) = plan(false, Some(cfg)).unwrap();

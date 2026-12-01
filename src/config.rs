@@ -1,6 +1,6 @@
-//! 設定ファイル (TOML) の読み込みと検証。
+//! Loading and validating the config file (TOML).
 //!
-//! 設定はツールから一切書き換えない。dotfiles から symlink で置かれる前提。
+//! The tool never writes the config. It is expected to be symlinked from dotfiles.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::keys::{self, Mods, Usage};
 
 // ============================================================================
-// 生の TOML 表現
+// Raw TOML representation
 // ============================================================================
 
 #[derive(Debug, Deserialize, Default)]
@@ -173,7 +173,7 @@ struct RawActionTable {
 }
 
 // ============================================================================
-// 検証済みの表現
+// Validated representation
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +250,7 @@ impl NamedDevice {
 
 #[derive(Debug, Clone)]
 pub struct DeviceMap {
-    /// None = すべてのキーボード
+    /// None = all keyboards
     pub devices: Option<Vec<usize>>,
     pub map: Vec<(Usage, Usage)>,
 }
@@ -306,7 +306,7 @@ pub struct Layer {
     pub name: String,
     pub bindings: HashMap<Usage, Action>,
     pub when: Option<Cond>,
-    /// 未定義のキーを下のレイヤーに通さず無効にする
+    /// Disable undefined keys instead of passing them to the layer below
     pub opaque: bool,
 }
 
@@ -338,11 +338,11 @@ pub enum Dir {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldMode {
-    /// tapping_term の経過だけで判定
+    /// Decide solely by tapping_term elapsing
     Timeout,
-    /// 押している間に別のキーが押されたら即 hold
+    /// hold immediately if another key is pressed while held
     HoldOnOtherKeyPress,
-    /// 押している間に別のキーが押されて離されたら hold
+    /// hold if another key is pressed and released while held
     PermissiveHold,
 }
 
@@ -373,7 +373,7 @@ pub struct TapDance {
 pub enum Action {
     None,
     Transparent,
-    /// 修飾キー + キー。key が None なら修飾キーだけ
+    /// Modifiers + key. Modifiers only if key is None
     Keys {
         mods: Vec<Usage>,
         key: Option<Usage>,
@@ -461,7 +461,7 @@ pub struct Config {
 }
 
 // ============================================================================
-// パス解決
+// Path resolution
 // ============================================================================
 
 pub fn default_path() -> PathBuf {
@@ -482,14 +482,14 @@ pub fn home_dir() -> PathBuf {
 }
 
 // ============================================================================
-// パース
+// Parsing
 // ============================================================================
 
-/// 設定ファイルの大きさの上限
+/// Maximum config file size
 pub const MAX_CONFIG_BYTES: u64 = 1 << 20;
 
-/// 通常のファイルだけを、上限付きで読む。FIFO やデバイスファイル (/dev/zero など) を
-/// 指していても固まったりメモリを使い切ったりしないように、O_NONBLOCK で開いて種類を確かめる
+/// Reads only regular files, with a size limit. Opens with O_NONBLOCK and checks the file type so a
+/// FIFO or device file (/dev/zero etc.) cannot hang the process or exhaust memory
 pub fn read_config_text(path: &Path) -> Result<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
@@ -497,14 +497,14 @@ pub fn read_config_text(path: &Path) -> Result<String> {
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
-        .with_context(|| format!("設定ファイルを読めません: {}", path.display()))?;
+        .with_context(|| format!("Cannot read config file: {}", path.display()))?;
     let m = f.metadata()?;
     if !m.is_file() {
-        bail!("設定ファイルが通常のファイルではありません: {}", path.display());
+        bail!("Config file is not a regular file: {}", path.display());
     }
     if m.len() > MAX_CONFIG_BYTES {
         bail!(
-            "設定ファイルが大きすぎます ({} バイト以下にしてください): {}",
+            "Config file is too large (must be {} bytes or less): {}",
             MAX_CONFIG_BYTES,
             path.display()
         );
@@ -520,7 +520,7 @@ pub fn load(path: &Path) -> Result<Config> {
 }
 
 pub fn load_text(path: &Path, text: &str) -> Result<Config> {
-    let mut cfg = parse(text).with_context(|| format!("設定エラー: {}", path.display()))?;
+    let mut cfg = parse(text).with_context(|| format!("Config error: {}", path.display()))?;
     cfg.path = Some(path.to_path_buf());
     Ok(cfg)
 }
@@ -537,14 +537,14 @@ impl Ctx<'_> {
         self.layer_names
             .iter()
             .position(|n| n == name)
-            .ok_or_else(|| anyhow!("{ctx}: 未定義のレイヤー: {name}"))
+            .ok_or_else(|| anyhow!("{ctx}: undefined layer: {name}"))
     }
 
     fn device(&self, name: &str, ctx: &str) -> Result<usize> {
         self.devices
             .iter()
             .position(|d| d.name == name)
-            .ok_or_else(|| anyhow!("{ctx}: 未定義のデバイス名: {name} ([devices.{name}] を定義してください)"))
+            .ok_or_else(|| anyhow!("{ctx}: undefined device name: {name} (define [devices.{name}])"))
     }
 
     fn regexes(&self, list: &[String], ctx: &str) -> Result<Vec<Regex>> {
@@ -554,10 +554,10 @@ impl Ctx<'_> {
                 let rs = self
                     .groups
                     .get(g)
-                    .ok_or_else(|| anyhow!("{ctx}: 未定義の app_group: @{g}"))?;
+                    .ok_or_else(|| anyhow!("{ctx}: undefined app_group: @{g}"))?;
                 out.extend(rs.iter().cloned());
             } else {
-                out.push(Regex::new(item).with_context(|| format!("{ctx}: 正規表現が不正: {item}"))?);
+                out.push(Regex::new(item).with_context(|| format!("{ctx}: invalid regex: {item}"))?);
             }
         }
         Ok(out)
@@ -602,7 +602,7 @@ impl Ctx<'_> {
     fn action_table(&self, t: &RawActionTable, ctx: &str) -> Result<Action> {
         if let Some(td) = &t.tap_dance {
             if td.is_empty() {
-                bail!("{ctx}: tap_dance が空です");
+                bail!("{ctx}: tap_dance is empty");
             }
             return Ok(Action::TapDance(Box::new(TapDance {
                 actions: td.iter().map(|a| self.action(a, ctx)).collect::<Result<_>>()?,
@@ -613,7 +613,7 @@ impl Ctx<'_> {
             let hold = t
                 .hold
                 .as_ref()
-                .ok_or_else(|| anyhow!("{ctx}: alone には hold も必要です"))?;
+                .ok_or_else(|| anyhow!("{ctx}: alone also requires hold"))?;
             return Ok(Action::Alone(Box::new(Alone {
                 alone: self.action(alone, ctx)?,
                 hold: self.action(hold, ctx)?,
@@ -626,7 +626,7 @@ impl Ctx<'_> {
                 "timeout" => HoldMode::Timeout,
                 "hold_on_other_key_press" | "balanced_eager" => HoldMode::HoldOnOtherKeyPress,
                 "permissive_hold" | "balanced" => HoldMode::PermissiveHold,
-                m => bail!("{ctx}: 不明な mode: {m} (timeout / hold_on_other_key_press / permissive_hold)"),
+                m => bail!("{ctx}: unknown mode: {m} (timeout / hold_on_other_key_press / permissive_hold)"),
             };
             return Ok(Action::TapHold(Box::new(TapHold {
                 tap: self.action(tap, ctx)?,
@@ -636,7 +636,7 @@ impl Ctx<'_> {
                 quick_tap_ms: t.quick_tap_ms.unwrap_or(self.s.quick_tap_ms),
             })));
         }
-        bail!("{ctx}: アクションの表は {{tap, hold}} / {{alone, hold}} / {{tap_dance}} のいずれかです")
+        bail!("{ctx}: an action table must be one of {{tap, hold}} / {{alone, hold}} / {{tap_dance}}")
     }
 
     fn action_str(&self, s: &str, ctx: &str) -> Result<Action> {
@@ -651,7 +651,7 @@ impl Ctx<'_> {
                 "sticky" => Some(Action::Sticky(
                     arg_t
                         .split('+')
-                        .map(|m| keys::modifier_usage(m).ok_or_else(|| anyhow!("{ctx}: 不明な修飾キー: {m}")))
+                        .map(|m| keys::modifier_usage(m).ok_or_else(|| anyhow!("{ctx}: unknown modifier: {m}")))
                         .collect::<Result<_>>()?,
                 )),
                 "mouse" => Some(Action::Mouse(parse_dir(arg_t, ctx)?)),
@@ -663,7 +663,7 @@ impl Ctx<'_> {
                 "var" => {
                     let (k, v) = arg_t
                         .split_once('=')
-                        .ok_or_else(|| anyhow!("{ctx}: var:name=value の形で書いてください"))?;
+                        .ok_or_else(|| anyhow!("{ctx}: write it as var:name=value"))?;
                     Some(Action::SetVar(k.trim().into(), v.trim().into()))
                 }
                 "var_toggle" => Some(Action::ToggleVar(arg_t.into())),
@@ -698,7 +698,7 @@ fn parse_dir(s: &str, ctx: &str) -> Result<Dir> {
         "down" => Dir::Down,
         "left" => Dir::Left,
         "right" => Dir::Right,
-        _ => bail!("{ctx}: 方向は up/down/left/right: {s}"),
+        _ => bail!("{ctx}: direction must be up/down/left/right: {s}"),
     })
 }
 
@@ -709,36 +709,36 @@ pub fn parse_keys(s: &str) -> Result<Action> {
     let mut key = None;
     for (i, p) in parts.iter().enumerate() {
         if i + 1 < parts.len() {
-            mods.push(keys::modifier_usage(p).ok_or_else(|| anyhow!("不明な修飾キー: {p}"))?);
+            mods.push(keys::modifier_usage(p).ok_or_else(|| anyhow!("unknown modifier: {p}"))?);
             continue;
         }
         match keys::lookup(p) {
             Some(u) if u.is_modifier() || u.is_fn() => mods.push(u),
             Some(u) => key = Some(u),
-            None => mods.push(keys::modifier_usage(p).ok_or_else(|| anyhow!("不明なキー/アクション: {p}"))?),
+            None => mods.push(keys::modifier_usage(p).ok_or_else(|| anyhow!("unknown key/action: {p}"))?),
         }
     }
     Ok(Action::Keys { mods, key })
 }
 
-/// "ctrl+a" → (必須修飾キー, キー)
+/// "ctrl+a" -> (required modifiers, key)
 fn parse_from(s: &str) -> Result<(Mods, Usage)> {
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
-    let (key, mods) = parts.split_last().ok_or_else(|| anyhow!("空の指定"))?;
+    let (key, mods) = parts.split_last().ok_or_else(|| anyhow!("empty key spec"))?;
     let mut m = Mods::NONE;
     for p in mods {
-        let pm = Mods::parse(p).ok_or_else(|| anyhow!("不明な修飾キー: {p}"))?;
+        let pm = Mods::parse(p).ok_or_else(|| anyhow!("unknown modifier: {p}"))?;
         if pm == Mods::ALL {
-            bail!("any は optional でのみ使えます");
+            bail!("any can only be used in optional");
         }
         m = m.union(pm);
     }
-    let u = keys::lookup(key).ok_or_else(|| anyhow!("不明なキー: {key}"))?;
+    let u = keys::lookup(key).ok_or_else(|| anyhow!("unknown key: {key}"))?;
     Ok((m, u))
 }
 
 fn key_usage(name: &str, ctx: &str) -> Result<Usage> {
-    keys::lookup(name).ok_or_else(|| anyhow!("{ctx}: 不明なキー: {name}"))
+    keys::lookup(name).ok_or_else(|| anyhow!("{ctx}: unknown key: {name}"))
 }
 
 pub fn parse(text: &str) -> Result<Config> {
@@ -777,7 +777,7 @@ pub fn parse(text: &str) -> Result<Config> {
             "auto" => BackendKind::Auto,
             "vhid" | "karabiner" => BackendKind::Vhid,
             "corehid" => BackendKind::CoreHid,
-            b => bail!("settings.backend: 不明な値: {b} (auto / vhid / corehid)"),
+            b => bail!("settings.backend: unknown value: {b} (auto / vhid / corehid)"),
         },
         virtual_keyboard: (
             vk.and_then(|v| v.vendor_id).unwrap_or(0x05ac),
@@ -800,10 +800,7 @@ pub fn parse(text: &str) -> Result<Config> {
         .collect();
     for d in &devices {
         if d.vendor_id.is_none() && d.product_id.is_none() && d.product.is_none() {
-            bail!(
-                "[devices.{}] vendor_id / product_id / product のどれかが必要です",
-                d.name
-            );
+            bail!("[devices.{}] requires one of vendor_id / product_id / product", d.name);
         }
     }
 
@@ -811,12 +808,12 @@ pub fn parse(text: &str) -> Result<Config> {
     for (g, pats) in &raw.app_groups {
         let rs = pats
             .iter()
-            .map(|p| Regex::new(p).with_context(|| format!("app_groups.{g}: 正規表現が不正: {p}")))
+            .map(|p| Regex::new(p).with_context(|| format!("app_groups.{g}: invalid regex: {p}")))
             .collect::<Result<Vec<_>>>()?;
         groups.insert(g.clone(), rs);
     }
 
-    // レイヤー名を先に確定 (base は常に 0 番)
+    // Fix layer names first (base is always index 0)
     let mut layer_names = vec!["base".to_string()];
     for name in raw.layers.keys() {
         if name != "base" {
@@ -876,13 +873,13 @@ pub fn parse(text: &str) -> Result<Config> {
         let idx = ctx.layer(name, "layers")?;
         let c = format!("[layers.{name}]");
         if idx == 0 && rl.when.is_some() {
-            bail!("{c}: base レイヤーに when は書けません");
+            bail!("{c}: the base layer cannot have when");
         }
         layers[idx].when = rl.when.as_ref().map(|w| ctx.cond(w, &c)).transpose()?;
         layers[idx].opaque = match rl.default.as_deref() {
             None | Some("transparent") | Some("_") => false,
             Some("none") => true,
-            Some(o) => bail!("{c}: default は transparent か none: {o}"),
+            Some(o) => bail!("{c}: default must be transparent or none: {o}"),
         };
         for (k, a) in &rl.keys {
             let u = key_usage(k, &c)?;
@@ -897,7 +894,7 @@ pub fn parse(text: &str) -> Result<Config> {
         let (mandatory, key) = parse_from(&r.from).with_context(|| c.clone())?;
         let mut optional = Mods::NONE;
         for o in &r.optional {
-            optional = optional.union(Mods::parse(o).ok_or_else(|| anyhow!("{c}: 不明な修飾キー: {o}"))?);
+            optional = optional.union(Mods::parse(o).ok_or_else(|| anyhow!("{c}: unknown modifier: {o}"))?);
         }
         rules.push(Rule {
             description: r.description.clone().unwrap_or_else(|| r.from.clone()),
@@ -918,7 +915,7 @@ pub fn parse(text: &str) -> Result<Config> {
     for (i, cb) in raw.combo.iter().enumerate() {
         let c = format!("[[combo]] #{}", i + 1);
         if cb.keys.len() < 2 {
-            bail!("{c}: keys は 2 つ以上必要です");
+            bail!("{c}: keys needs at least 2 entries");
         }
         let keys = cb.keys.iter().map(|k| key_usage(k, &c)).collect::<Result<Vec<_>>>()?;
         combos.push(ComboDef {
@@ -942,7 +939,7 @@ pub fn parse(text: &str) -> Result<Config> {
             .map(|k| key_usage(k, &c))
             .collect::<Result<Vec<_>>>()?;
         if keys.is_empty() {
-            bail!("{c}: キー列が空です");
+            bail!("{c}: key sequence is empty");
         }
         leader.push((keys, ctx.action(a, &c)?));
     }
@@ -961,16 +958,16 @@ pub fn parse(text: &str) -> Result<Config> {
 }
 
 // ============================================================================
-// デバイスごとの情報
+// Per-device information
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grab {
-    /// 占有して入力を変換する
+    /// Seize and remap input
     Seize,
-    /// 占有はせず、ボタン操作だけ監視する (単押し判定の取り消し用)
+    /// Do not seize; only observe button presses (to cancel alone-key detection)
     Observe,
-    /// 触らない
+    /// Leave untouched
     Ignore,
 }
 
@@ -1016,7 +1013,7 @@ impl Config {
         }
     }
 
-    /// デバイスに適用する 1:1 置き換え。全キーボード向け → デバイス指定の順に重ね、後勝ち。
+    /// 1:1 mappings applied to a device. Layered as all-keyboards then device-specific; later entries win.
     pub fn device_mapping(&self, d: &DeviceInfo) -> HashMap<Usage, Usage> {
         let mut m = HashMap::new();
         if self.is_ignored(d) {
@@ -1124,7 +1121,7 @@ impl Config {
         let _ = writeln!(s, "\nlayers: {}", self.layers.len());
         for l in &self.layers {
             let auto = if l.when.is_some() {
-                " (条件付きで自動有効)"
+                " (auto-enabled by condition)"
             } else {
                 ""
             };
@@ -1137,7 +1134,7 @@ impl Config {
         }
         let _ = writeln!(s, "\nrules: {}", self.rules.len());
         for r in &self.rules {
-            let cond = if r.when.is_empty() { "" } else { " [条件あり]" };
+            let cond = if r.when.is_empty() { "" } else { " [conditional]" };
             let _ = writeln!(s, "  {} -> {}{}", r.description, r.action.describe(&self.layers), cond);
         }
         let _ = writeln!(s, "\ncombos: {}", self.combos.len());
@@ -1222,7 +1219,7 @@ mod tests {
         let fifo = dir.join("fifo.toml");
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        // 書き手のいない FIFO でも固まらずにエラーになる
+        // A FIFO with no writer errors out instead of hanging
         assert!(read_config_text(&fifo).is_err());
         assert!(read_config_text(Path::new("/dev/zero")).is_err());
         let ok = dir.join("ok.toml");

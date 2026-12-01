@@ -1,5 +1,5 @@
-//! CGEvent の合成による出力 (standalone モード)。ドライバ不要だが、
-//! Secure Input 中は効かず、メディアキーなど一部のキーは送れない。
+//! Output by synthesizing CGEvents (standalone mode). Needs no driver, but
+//! does not work while Secure Input is active and cannot send some keys such as media keys.
 
 use std::collections::BTreeSet;
 
@@ -15,7 +15,7 @@ pub struct CgEvent {
 }
 
 impl CgEvent {
-    /// 現在出力中の修飾キーから作ったフラグ (マウスイベントの書き換えにも使う)
+    /// Flags built from the modifiers currently being output (also used to rewrite mouse events)
     pub fn flags(&self) -> u64 {
         keys::flags_for(self.pressed.iter().copied().filter(|u| !u.mod_class().is_empty()))
     }
@@ -79,10 +79,7 @@ impl Output for CgEvent {
         }
         let Some(vk) = usage.vk() else {
             if self.warned.insert(usage) {
-                crate::log!(
-                    "standalone モードでは {} を送れません (vhid/corehid を使ってください)",
-                    usage.name()
-                );
+                crate::log!("cannot send {} in standalone mode (use vhid/corehid)", usage.name());
             }
             return;
         };

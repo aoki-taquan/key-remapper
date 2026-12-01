@@ -1,4 +1,4 @@
-//! HID デバイスの属性の読み取り・一覧と、hidutil による UserKeyMapping の適用 (standalone 用)。
+//! Reading and listing HID device properties, and applying UserKeyMapping via hidutil (for standalone mode).
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -60,7 +60,7 @@ pub fn registry_id(svc: IoObject) -> u64 {
     id
 }
 
-/// IOHIDDevice サービスの情報。キーボードでもポインティングデバイスでもないものは None。
+/// Information about an IOHIDDevice service. None for anything that is neither a keyboard nor a pointing device.
 pub fn read(svc: IoObject) -> Option<DeviceInfo> {
     let vendor_id = prop_i64(svc, "VendorID").unwrap_or(0) as u32;
     let product_id = prop_i64(svc, "ProductID").unwrap_or(0) as u32;
@@ -103,7 +103,7 @@ pub fn for_each_service(mut f: impl FnMut(IoObject)) {
     }
 }
 
-/// 接続中のキーボード/ポインティングデバイス (同じ ID・名前のものはまとめる)
+/// Connected keyboards/pointing devices (entries with the same ID and name are merged)
 pub fn list() -> Vec<DeviceInfo> {
     let mut m: BTreeMap<(u32, u32, String), DeviceInfo> = BTreeMap::new();
     for_each_service(|svc| {
@@ -119,7 +119,7 @@ pub fn list() -> Vec<DeviceInfo> {
     m.into_values().collect()
 }
 
-// ---- hidutil (standalone モード) ----------------------------------------------------
+// ---- hidutil (standalone mode) -----------------------------------------------
 
 fn matching(d: &DeviceInfo) -> serde_json::Value {
     if d.vendor_id == 0 && d.product_id == 0 {
@@ -150,7 +150,7 @@ pub fn hidutil_apply(dev: &DeviceInfo, mapping: &[(u64, u64)]) -> Result<()> {
     Ok(())
 }
 
-/// hidutil の実行をメインスレッド (イベントタップ) から切り離すためのワーカー。
+/// Worker that keeps hidutil invocations off the main thread (event tap).
 pub struct Applier {
     tx: mpsc::Sender<(DeviceInfo, Vec<(u64, u64)>)>,
 }
@@ -163,8 +163,8 @@ impl Applier {
             .spawn(move || {
                 for (dev, map) in rx {
                     match hidutil_apply(&dev, &map) {
-                        Ok(()) => crate::log!("hidutil: {} に {} 件の置き換えを適用", dev.label(), map.len()),
-                        Err(e) => crate::log!("hidutil: {} への適用に失敗: {e}", dev.label()),
+                        Ok(()) => crate::log!("hidutil: applied {1} mappings to {0}", dev.label(), map.len()),
+                        Err(e) => crate::log!("hidutil: failed to apply to {}: {e}", dev.label()),
                     }
                 }
             })

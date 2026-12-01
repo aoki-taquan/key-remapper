@@ -1,26 +1,28 @@
-# インストールガイド
+# Installation guide
 
-## 1. 仮想キーボードを選ぶ
+English | [日本語](install.ja.md)
 
-key-remapper は物理キーボードを占有 (seize) して、変換したキーを仮想キーボードから出す。
-仮想キーボードは次のどれかを使う。
+## 1. Choose the virtual keyboard
 
-| 方式 | 必要なもの | できること |
+key-remapper seizes the physical keyboards and emits the remapped keys through a virtual keyboard.
+The virtual keyboard is one of the following.
+
+| Backend | Requirements | What works |
 |---|---|---|
-| **corehid** (自作) | Apple Developer Program のメンバーシップ、App ID への HID Virtual Device の割り当て、その Mac を含むプロビジョニングプロファイル | すべて。ログアウト後のログイン画面でも変換する |
-| **vhid** | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (Karabiner-Elements を入れていれば入っている) | すべて。ログイン画面でも変換する |
-| **standalone** | なし | キーボードごとの条件、メディアキーの出力、パスワード入力欄 (Secure Input) での動作が使えない |
+| **corehid** (built in) | Apple Developer Program membership, the HID Virtual Device capability on the App ID, a provisioning profile that includes the Mac | Everything, including remapping at the login window after logout |
+| **vhid** | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (installed with Karabiner-Elements) | Everything, including the login window |
+| **standalone** | Nothing | No per-keyboard conditions, no media-key output, no remapping in password fields (Secure Input) |
 
-`settings.backend = "auto"` (既定) は corehid → vhid の順に使えるものを選ぶ。
-迷ったら、Karabiner のドライバが入っているなら vhid で始めて、あとから corehid に移ればよい
-(設定はそのまま使える)。
+`settings.backend = "auto"` (the default) picks the first available of corehid → vhid.
+If you are unsure and already have Karabiner's driver, start with vhid and move to corehid later
+(the config stays the same).
 
-> corehid の App ID (`com.a-taquan.key-remapper`) は作者のチームのもの。別のチームで使うには
-> `src/sign.rs` の `IDENTIFIER` と `corehid/Info.plist` を自分の App ID に変えてビルドする。
+> The corehid App ID (`com.a-taquan.key-remapper`) belongs to the author's team. To use another
+> team, change `IDENTIFIER` in `src/sign.rs` and `corehid/Info.plist` to your App ID and build.
 
-## 2. 入れる
+## 2. Install
 
-### Release から (Rust 不要)
+### From a Release (no Rust needed)
 
 ```sh
 v=v0.3.0
@@ -29,133 +31,142 @@ shasum -a 256 -c <(curl -sL https://github.com/aoki-taquan/key-remapper/releases
 tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
 ```
 
-ブラウザでダウンロードした場合は quarantine 属性が付いて起動できないので外す:
+If you downloaded it with a browser, it carries the quarantine attribute and will not launch. Remove it:
 `xattr -dr com.apple.quarantine key-remapper-$v-macos-universal`
 
 ### Nix
 
 ```nix
-# flake.nix の inputs
+# flake.nix inputs
 key-remapper.url = "github:aoki-taquan/key-remapper";
 # nix-darwin
 environment.systemPackages = [ inputs.key-remapper.packages.${pkgs.system}.default ];
 ```
 
-| package | 中身 |
+| Package | Contents |
 |---|---|
-| `default` / `key-remapper` | Release の配布物を包んだもの (ビルドしない。CoreHID helper 入り)。`nix/release.json` の hash が未設定の間は `default` = `key-remapper-src` |
-| `key-remapper-src` | ソースからビルド (Rust は Nix が用意する。helper なし) |
+| `default` / `key-remapper` | Wraps the Release artifact (no build; includes the CoreHID helper). While `nix/release.json` has no hash, `default` = `key-remapper-src` |
+| `key-remapper-src` | Built from source (Nix provides Rust; no helper) |
 
-キーチェーンを使う署名を activation で root として動かすのは不安定なので、登録 (次の 3.) は
-入れた / 上げたあとに手で一度だけ行う。store の中身は変えない (署名済みのコピーを root 所有の場所に置く)。
+Signing with the keychain as root during activation is unreliable, so do the registration
+(step 3) once by hand after installing or upgrading. The store is never modified (a signed copy
+is placed in a root-owned location).
 
-### ソースから
+### From source
 
 ```sh
-make install                                    # cargo build + helper のビルド + sudo key-remapper install --sign
-make install IDENTITY="Apple Development: ..."  # 証明書を指定する
-make install PROFILE=path/to.provisionprofile   # プロファイルを指定する
+make install                                    # cargo build + helper build + sudo key-remapper install --sign
+make install IDENTITY="Apple Development: ..."  # choose the certificate
+make install PROFILE=path/to.provisionprofile   # choose the provisioning profile
 ```
 
-## 3. 設定を置いて登録する
+## 3. Put a config in place and register
 
 ```sh
-# Karabiner-Elements を終了する (同時に動かすとデバイスの取り合いになる)
+# Quit Karabiner-Elements (running both makes them fight over the devices)
 mkdir -p ~/.config/key-remapper
-key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # または examples/ からコピー
-key-remapper check                                                     # 設定の検証
+key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # or copy one from examples/
+key-remapper check                                                     # validate the config
 
-sudo key-remapper install --sign    # corehid (または署名して入れたい場合)
-sudo key-remapper install           # vhid だけで使う場合 (署名しない)
-key-remapper install --standalone   # ドライバなし
+sudo key-remapper install --sign    # corehid (or whenever you want a signed install)
+sudo key-remapper install           # vhid only (no signing)
+key-remapper install --standalone   # no driver
 ```
 
-`--sign` を付けないと、ビルドのたびに署名が変わるので、上げるたびに入力監視の許可を取り直すことになる。
+Without `--sign`, every build has a different signature, so you would have to grant Input
+Monitoring again after each upgrade.
 
-## 4. 許可して確かめる
+## 4. Grant permission and check
 
-初回は **入力監視 (Input Monitoring)** の許可が要る。登録の直後に agent がダイアログを出すので許可する。
-出ない場合は システム設定 > プライバシーとセキュリティ > 入力監視 の「+」から
-`/Library/Application Support/key-remapper/key-remapper` を追加する (⌘⇧G でパスを入力できる)。
-standalone はアクセシビリティの許可も要る。
+The first run needs **Input Monitoring** permission. The agent shows a dialog right after
+registration; allow it. If no dialog appears, open System Settings > Privacy & Security >
+Input Monitoring, click "+", and add `/Library/Application Support/key-remapper/key-remapper`
+(press ⌘⇧G to type the path). Standalone mode also needs Accessibility permission.
 
 ```sh
 key-remapper status
 ```
 
-| 項目 | 期待する値 |
+| Field | Expected |
 |---|---|
-| `version` | 入れた版 |
-| `output` | `corehid (via=daemon keyboard_ready=true ...)` または `vhid (...)`、`ready=true` |
-| `devices` | 変換したいキーボードが `Seize opened=true` |
+| `version` | The version you installed |
+| `output` | `corehid (via=daemon keyboard_ready=true ...)` or `vhid (...)`, and `ready=true` |
+| `devices` | The keyboards you remap show `Seize opened=true` |
 
-仮想キーボードの準備ができるまで物理キーボードは占有しないので、途中で入力できなくなることはない。
-困ったら `left_control + spacebar + escape` の同時押しで即終了する (占有が解ける)。
+Physical keyboards are not seized until the virtual keyboard is ready, so you never lose input
+halfway. If something goes wrong, press `left_control + spacebar + escape` together to quit
+immediately (the seize is released).
 
-## `install --sign` がやること
+## What `install --sign` does
 
-1. キーチェーンから証明書を選ぶ (`--identity` で指定。無ければ Apple Development → Developer ID の順)
-2. key-remapper 本体を hardened runtime 付きで署名する
-3. CoreHID helper 用のプロビジョニングプロファイルを探す。探す場所:
-   `~/Library/Developer/Xcode/UserData/Provisioning Profiles`、`~/Library/MobileDevice/Provisioning Profiles`、
-   `~/.config/key-remapper/` (`--profile` で指定もできる)。
-   条件: App ID が `TEAM.com.a-taquan.key-remapper`、HID Virtual Device を含む、期限内、この Mac が登録されている
-4. helper にプロファイルを入れて entitlement 付きで署名し、起動できるか確かめる (`--probe`)
-5. `/Library/Application Support/key-remapper/` (root 所有) にコピーして、置いたものの署名を確かめ直す
-6. LaunchDaemon `com.a-taquan.key-remapper` (root) と LaunchAgent `com.a-taquan.key-remapper.agent` (ユーザー) を登録
+1. Picks a certificate from the keychain (`--identity`; otherwise Apple Development, then Developer ID)
+2. Signs the key-remapper binary with the hardened runtime
+3. Finds a provisioning profile for the CoreHID helper in
+   `~/Library/Developer/Xcode/UserData/Provisioning Profiles`, `~/Library/MobileDevice/Provisioning Profiles`,
+   and `~/.config/key-remapper/` (or `--profile`).
+   Requirements: App ID `TEAM.com.a-taquan.key-remapper`, includes HID Virtual Device, not expired,
+   includes this Mac
+4. Embeds the profile in the helper, signs it with the entitlements, and checks that it launches (`--probe`)
+5. Copies everything to `/Library/Application Support/key-remapper/` (root-owned) and re-verifies the
+   signatures of the copies
+6. Registers the LaunchDaemon `com.a-taquan.key-remapper` (root) and the LaunchAgent
+   `com.a-taquan.key-remapper.agent` (user)
 
-署名はユーザーの権限で一時ディレクトリの中で行う (root はユーザーのキーチェーンを触らない)。
-署名が終わったら一時ディレクトリを root の物にしてからコピーするので、途中で差し替えられない。
-プロファイルが見つからなければ helper は入れずに続ける (vhid があればそちらを使う)。
-初回はキーチェーンの利用許可を求められるので「常に許可」を選ぶ。
+Signing runs with the user's privileges in a temporary directory (root never touches the user's
+keychain). After signing, the directory is handed to root before copying, so nothing can be
+swapped in between. If no profile is found, installation continues without the helper (vhid is
+used if available). The first time, macOS asks for keychain access; choose "Always Allow".
 
-## 新しい Mac で corehid を使う準備
+## Preparing a new Mac for corehid
 
-一度だけ (チーム全体で):
+Once (for the whole team):
 
-1. [Identifiers](https://developer.apple.com/account/resources/identifiers/list) で App ID
-   `com.a-taquan.key-remapper` を作り、Capabilities で **HID Virtual Device** を有効にする
-   (開発用は申請すると割り当てられる)
+1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list), create the App ID
+   `com.a-taquan.key-remapper` and enable **HID Virtual Device** under Capabilities.
+   (The development variant, "HID Virtual Device (development)", is assigned by default with no
+   request. The distribution variant requires a request and Apple's approval.)
 
-Mac ごと:
+Per Mac:
 
-1. 証明書: Xcode > Settings > Accounts でチームにログインして Apple Development 証明書を作る
-   (または別の Mac のキーチェーンから秘密鍵ごと .p12 で書き出して読み込む)
-2. Provisioning UDID を調べる: `system_profiler SPHardwareDataType | grep "Provisioning UDID"`
-3. [Devices](https://developer.apple.com/account/resources/devices/list) にその UDID を登録する
-4. [Profiles](https://developer.apple.com/account/resources/profiles/list) で **macOS App Development** の
-   プロファイルを作り直す (App ID、上の証明書、登録した Mac を含める)。ダウンロードして
-   `~/Library/MobileDevice/Provisioning Profiles/` に置く
-   (Xcode があるなら `make corehid TEAM=XXXXXXXXXX` で 3〜4 を自動でやってもよい)
+1. Certificate: sign in to the team in Xcode > Settings > Accounts and create an Apple Development
+   certificate (or export it with its private key as .p12 from another Mac's keychain and import it)
+2. Find the Provisioning UDID: `system_profiler SPHardwareDataType | grep "Provisioning UDID"`
+3. Register that UDID in [Devices](https://developer.apple.com/account/resources/devices/list)
+4. In [Profiles](https://developer.apple.com/account/resources/profiles/list), regenerate the
+   **macOS App Development** profile (with the App ID, the certificate above, and the registered Mac).
+   Download it into `~/Library/MobileDevice/Provisioning Profiles/`
+   (with Xcode, `make corehid TEAM=XXXXXXXXXX` does steps 3–4 for you)
 5. `sudo key-remapper install --sign`
 
-配布用の HID Virtual Device の承認が下りれば、Developer ID で署名・公証したものを配れるので 2〜4 は要らなくなる。
+Once the distribution HID Virtual Device capability is approved, builds signed with Developer ID
+and notarized can be distributed, and steps 2–4 are no longer needed.
 
-## アップデート
+## Upgrading
 
-新しい版を取ってきて (または `nix flake update` / `git pull && make install`)、もう一度
-`sudo key-remapper install --sign` を実行する。同じ証明書で署名する限り入力監視の許可はそのまま。
-`key-remapper status` の `version` が、動いているものとコマンドの版が違えば知らせる。
+Get the new version (or `nix flake update` / `git pull && make install`) and run
+`sudo key-remapper install --sign` again. As long as you sign with the same certificate, the
+Input Monitoring permission is kept. `key-remapper status` tells you when the running version
+differs from the command's version.
 
-## アンインストール
+## Uninstalling
 
 ```sh
-sudo key-remapper uninstall    # launchd の登録、/Library/Application Support/key-remapper (状態を含む) を消す
+sudo key-remapper uninstall    # removes the launchd registration and /Library/Application Support/key-remapper (including state)
 ```
 
-設定 (`~/.config/key-remapper/`) とログ (`/Library/Logs/key-remapper/`、`~/Library/Logs/key-remapper/`) は残る。
-入力監視の一覧からは手で外す。
+The config (`~/.config/key-remapper/`) and logs (`/Library/Logs/key-remapper/`,
+`~/Library/Logs/key-remapper/`) are kept. Remove the entry from Input Monitoring by hand.
 
-## 困ったとき
+## Troubleshooting
 
-| 症状 | 確かめること |
+| Symptom | What to check |
 |---|---|
-| `status` が接続できない | `sudo launchctl print system/com.a-taquan.key-remapper`、`/Library/Logs/key-remapper/daemon.log` |
-| `ready=false` のまま | corehid: daemon.log の `corehid helper:` の行。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
-| `opened=false` | 入力監視の許可。許可すると自動で開き直す |
-| キーが変換されない | `key-remapper check` で設定のエラー、`key-remapper monitor` で実際に届いているキー名 |
-| `via=agent` になる | root から仮想デバイスを作れない環境。動作はするが、ログイン画面では変換しない |
-| 入力できなくなった | `left_control + spacebar + escape`。それでもだめなら別のキーボードか SSH から `sudo launchctl bootout system/com.a-taquan.key-remapper` |
+| `status` cannot connect | `sudo launchctl print system/com.a-taquan.key-remapper`, `/Library/Logs/key-remapper/daemon.log` |
+| Stays `ready=false` | corehid: the `corehid helper:` lines in daemon.log. If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
+| `opened=false` | Input Monitoring permission. Devices reopen automatically once allowed |
+| Keys are not remapped | `key-remapper check` for config errors, `key-remapper monitor` for the key names that actually arrive |
+| Shows `via=agent` | Root cannot create the virtual device on this system. Remapping works, but not at the login window |
+| You cannot type anymore | `left_control + spacebar + escape`. If that fails, use another keyboard or SSH: `sudo launchctl bootout system/com.a-taquan.key-remapper` |
 
-`KEY_REMAPPER_LOG=debug` を付けて起動すると押したキーをすべてログに書く (パスワードも含む)。
-調査が終わったら必ず外し、ログを消すこと。
+Starting with `KEY_REMAPPER_LOG=debug` logs every key you press (including passwords).
+Always turn it off and delete the log when you are done investigating.

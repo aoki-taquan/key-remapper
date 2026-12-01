@@ -1,4 +1,4 @@
-//! CoreGraphics / IOKit / HIToolbox / ApplicationServices の最小限の FFI。
+//! CoreGraphics / IOKit / HIToolbox / ApplicationServices : minimal FFI bindings.
 #![allow(non_upper_case_globals, dead_code, clippy::upper_case_acronyms)]
 
 use std::ffi::{c_char, c_void};
@@ -101,7 +101,7 @@ unsafe extern "C" {
     pub fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
 }
 
-// ---- HIToolbox (入力ソース) ---------------------------------------------------------
+// ---- HIToolbox (input sources) -----------------------------------------------
 
 pub type TISInputSourceRef = *mut c_void;
 
@@ -112,7 +112,7 @@ unsafe extern "C" {
     pub fn TISGetInputSourceProperty(src: TISInputSourceRef, key: CFStringRef) -> *const c_void;
 }
 
-// ---- CoreFoundation (crate に無いもの) -----------------------------------------------
+// ---- CoreFoundation (items missing from the crate) ---------------------------
 
 #[repr(C)]
 pub struct CFRunLoopSourceContext {

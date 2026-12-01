@@ -25,7 +25,7 @@ macro_rules! log {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        // stderr に書けなくても (ディスクがいっぱいなど) panic しない
+        // Don't panic even if stderr can't be written (e.g. the disk is full)
         use std::io::Write as _;
         let _ = writeln!(std::io::stderr(), "[{}] {}", $crate::fmt_time(now), format!($($t)*));
     }};
@@ -52,40 +52,40 @@ pub fn verbose() -> bool {
 }
 
 const USAGE: &str = "\
-key-remapper — macOS 用のキーリマッパー (設定は TOML、GUI なし)
+key-remapper — a key remapper for macOS (configured in TOML, no GUI)
 
-設定:
-  check     [--config PATH]        設定を検証して内容を表示
-  devices   [--config PATH]        接続中のデバイスと、適用される設定を表示
-  monitor                          押したキーの名前を表示 (設定を書くとき用)
-  keys                             使えるキー名の一覧
+Configuration:
+  check     [--config PATH]        Validate the config and print a summary
+  devices   [--config PATH]        List connected devices and the settings that apply to each
+  monitor                          Print the names of keys as you press them (for writing configs)
+  keys                             List available key names
   import-karabiner [PATH] [--profile NAME]
-                                   karabiner.json を変換して標準出力へ
+                                   Convert karabiner.json and write it to stdout
 
-動作中のものを操作:
-  status                           状態 (レイヤー・変数・デバイス) を表示
-  reload                           設定を再読み込み (保存すれば自動でも読み込む)
-  pause / resume                   一時停止 / 再開
+Control the running instance:
+  status                           Show state (layers, variables, devices)
+  reload                           Reload the config (also happens automatically on save)
+  pause / resume                   Pause / resume
 
-インストール:
+Installation:
   sudo key-remapper install [--config PATH] [--sign [--identity X] [--profile P]]
-                                   daemon (root) + agent を launchd に登録して起動。
-                                   --sign: この Mac のキーチェーンの証明書とプロビジョニング
-                                   プロファイルで署名してから入れる (配布物は署名していない)
+                                   Register the daemon (root) + agent with launchd and start them.
+                                   --sign: sign with the certificate and provisioning profile
+                                   in this Mac's keychain before installing (release builds are unsigned)
   key-remapper install --standalone [--config PATH]
-                                   ドライバなしの standalone を登録して起動
-  install [--standalone] --print   plist を表示するだけ (dotfiles で管理したい場合)
+                                   Register and start the driverless standalone mode
+  install [--standalone] --print   Only print the plists (if you manage them with dotfiles)
   uninstall / restart
 
-常駐プロセス (通常は launchd から起動):
+Background processes (normally started by launchd):
   daemon [--config PATH] [--allow-uid UID]
-                                   物理キーボードを占有し、仮想キーボードに出力 (root)
-  agent                            最前面アプリ・入力ソースを daemon に送り、シェル実行などを行う
-  standalone [--config PATH]       ドライバなし (イベントタップ) で動かす
+                                   Seize physical keyboards and output to a virtual keyboard (root)
+  agent                            Send the frontmost app / input source to the daemon, run shell commands, etc.
+  standalone [--config PATH]       Run without a driver (using an event tap)
 
-設定ファイル: $KEY_REMAPPER_CONFIG か $XDG_CONFIG_HOME/key-remapper/config.toml
-             (既定 ~/.config/key-remapper/config.toml)。保存すると自動で再読み込み。
-KEY_REMAPPER_LOG=debug で全イベントをログに出す。
+Config file: $KEY_REMAPPER_CONFIG or $XDG_CONFIG_HOME/key-remapper/config.toml
+             (default ~/.config/key-remapper/config.toml). Reloaded automatically on save.
+Set KEY_REMAPPER_LOG=debug to log every event.
 ";
 
 struct Args {
@@ -96,7 +96,7 @@ impl Args {
     fn take_value(&mut self, names: &[&str]) -> Result<Option<String>> {
         if let Some(i) = self.rest.iter().position(|a| names.contains(&a.as_str())) {
             if i + 1 >= self.rest.len() {
-                bail!("{} に値を指定してください", names[0]);
+                bail!("{} requires a value", names[0]);
             }
             let v = self.rest.remove(i + 1);
             self.rest.remove(i);
@@ -113,23 +113,23 @@ impl Args {
         Ok(v)
     }
 
-    /// 位置引数を最大 n 個まで取る (それ以外は残す)。`-` で始まるもの (知らないオプション) はエラー
+    /// Take up to n positional arguments. Anything starting with `-` (an unknown option) is an error
     fn positional(&mut self, n: usize) -> Result<Vec<String>> {
         self.check_unknown()?;
         if self.rest.len() > n {
-            bail!("余分な引数があります: {}", self.rest[n..].join(" "));
+            bail!("unexpected extra arguments: {}", self.rest[n..].join(" "));
         }
         Ok(std::mem::take(&mut self.rest))
     }
 
-    /// 残っている引数があればエラー (打ち間違えたオプションを黙って無視しない)
+    /// Error if any arguments remain (don't silently ignore a mistyped option)
     fn done(&mut self) -> Result<()> {
         self.positional(0).map(|_| ())
     }
 
     fn check_unknown(&self) -> Result<()> {
         if let Some(a) = self.rest.iter().find(|a| a.starts_with('-')) {
-            bail!("不明なオプション: {a} (`key-remapper help` で一覧)");
+            bail!("unknown option: {a} (see `key-remapper help`)");
         }
         Ok(())
     }
@@ -214,7 +214,7 @@ fn real_main() -> Result<()> {
                 };
                 println!("{:<32} {:#06x}:{:#06x}{alias}", k.name, k.usage.page, k.usage.id);
             }
-            println!("\n修飾キーの略記: cmd ctrl opt(alt) shift fn  (right_cmd などで右側を指定)");
+            println!("\nModifier shorthands: cmd ctrl opt(alt) shift fn  (use right_cmd etc. for the right-hand side)");
         }
         "import-karabiner" => {
             let profile = args.take_value(&["--profile"])?;
@@ -297,7 +297,7 @@ fn real_main() -> Result<()> {
         }
         "help" | "-h" | "--help" => print!("{USAGE}"),
         "version" | "-V" | "--version" => println!("key-remapper {}", env!("CARGO_PKG_VERSION")),
-        other => bail!("不明なコマンド: {other}\n\n{USAGE}"),
+        other => bail!("unknown command: {other}\n\n{USAGE}"),
     }
     Ok(())
 }
@@ -311,7 +311,7 @@ fn print_status(s: &serde_json::Value) {
     if running == mine {
         println!("version: {running}");
     } else {
-        println!("version: {running} (このコマンドは {mine}。入れ直すなら `sudo key-remapper install --sign`)");
+        println!("version: {running} (this command is {mine}; to reinstall, run `sudo key-remapper install --sign`)");
     }
     println!(
         "output:  {} (ready={})",
@@ -343,7 +343,7 @@ fn print_status(s: &serde_json::Value) {
 fn cmd_devices(cfg_path: &std::path::Path) {
     let cfg = config::load(cfg_path);
     if let Err(e) = &cfg {
-        eprintln!("(設定を読めないので割り当ては表示しません: {e:#})\n");
+        eprintln!("(could not read the config, so mappings are not shown: {e:#})\n");
     }
     let cfg = cfg.ok();
     for d in macos::devices::list() {
@@ -365,12 +365,12 @@ fn cmd_devices(cfg_path: &std::path::Path) {
                 .map(|i| c.devices[i].name.clone())
                 .collect();
             println!(
-                "    扱い: {:?}{}",
+                "    handling: {:?}{}",
                 c.grab(&d),
                 if names.is_empty() {
                     String::new()
                 } else {
-                    format!("  名前: {}", names.join(", "))
+                    format!("  names: {}", names.join(", "))
                 }
             );
             let mut m: Vec<_> = c.device_mapping(&d).into_iter().collect();
@@ -380,7 +380,7 @@ fn cmd_devices(cfg_path: &std::path::Path) {
             }
         }
     }
-    println!("\n(扱い: Seize=占有して変換 / Observe=クリックだけ監視 / Ignore=触らない)");
+    println!("\n(handling: Seize=seize and remap / Observe=monitor clicks only / Ignore=leave untouched)");
 }
 
 fn cmd_monitor() {
@@ -388,7 +388,9 @@ fn cmd_monitor() {
     runtime::install_signals();
     let perms = macos::check_permissions(true, false);
     if !perms.input_monitoring {
-        eprintln!("入力監視 (Input Monitoring) の権限がありません (このターミナルアプリに許可してください)");
+        eprintln!(
+            "Input Monitoring permission is missing (grant it to this terminal app in System Settings > Privacy & Security > Input Monitoring)"
+        );
     }
     let ok = macos::install_tap(true, macos::TAP_KEYS | macos::TAP_MOUSE, |ty, ev| {
         let (vk, flags, button) = unsafe {
@@ -418,10 +420,12 @@ fn cmd_monitor() {
         true
     });
     if ok {
-        println!("押したキーの名前を表示します (Ctrl+C で終了)。名前は設定ファイルにそのまま書けます。");
-        println!("※ daemon が動いている間は、変換後のキーが表示されます。");
+        println!(
+            "Printing the names of keys as you press them (Ctrl+C to quit). The names can be used as-is in the config file."
+        );
+        println!("Note: while the daemon is running, the remapped keys are shown.");
     } else {
-        eprintln!("event tap を作成できませんでした (権限を確認してください)");
+        eprintln!("could not create the event tap (check permissions)");
     }
     let mut last: Option<(Option<String>, Option<String>)> = None;
     macos::add_timer(0.3, move || {
@@ -475,7 +479,7 @@ mod tests {
     #[test]
     fn missing_value_and_leftovers_are_errors() {
         assert!(args(&["--profile"]).take_value(&["--profile"]).is_err());
-        // 打ち間違えたオプションを黙って無視しない (署名しないまま入れてしまわないように)
+        // Don't silently ignore a mistyped option (so we never install unsigned by accident)
         let e = args(&["--sgin"]).done().unwrap_err();
         assert!(format!("{e}").contains("--sgin"));
         assert!(args(&["extra"]).done().is_err());

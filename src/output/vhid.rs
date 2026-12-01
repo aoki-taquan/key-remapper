@@ -1,9 +1,9 @@
-//! Karabiner-DriverKit-VirtualHIDDevice のクライアント。
+//! Client for Karabiner-DriverKit-VirtualHIDDevice.
 //!
-//! 仮想デバイスのデーモン (Karabiner-VirtualHIDDevice-Daemon, root) と unix domain stream で話す。
-//! フレーム: [長さ u32 BE][種別 u8][...]。request/response は種別の後に request id (u64 BE)。
-//! payload: [client protocol version u16 LE][request u8][データ]
-//! プロトコルは pqrs-org/Karabiner-DriverKit-VirtualHIDDevice 8.9.0 (protocol 7) に合わせている。
+//! Talks to the virtual device daemon (Karabiner-VirtualHIDDevice-Daemon, root) over a unix domain stream.
+//! Frame: [length u32 BE][type u8][...]. request/response frames carry a request id (u64 BE) after the type.
+//! payload: [client protocol version u16 LE][request u8][data]
+//! The protocol matches pqrs-org/Karabiner-DriverKit-VirtualHIDDevice 8.9.0 (protocol 7).
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -51,7 +51,7 @@ struct Shared {
     version_mismatched: AtomicBool,
     keyboard_ready: AtomicBool,
     pointing_ready: AtomicBool,
-    /// ready になったら全レポートを送り直す
+    /// Resend all reports once ready
     resync: AtomicBool,
 }
 
@@ -105,13 +105,13 @@ impl Shared {
                     let before = self.keyboard_ready.swap(v, Ordering::SeqCst);
                     if v && !before {
                         self.resync.store(true, Ordering::SeqCst);
-                        crate::log!("vhid: 仮想キーボードの準備ができました");
+                        crate::log!("vhid: virtual keyboard is ready");
                     }
                 }
                 RES_POINTING_READY => {
                     let before = self.pointing_ready.swap(v, Ordering::SeqCst);
                     if v && !before {
-                        crate::log!("vhid: 仮想マウスの準備ができました");
+                        crate::log!("vhid: virtual mouse is ready");
                     }
                 }
                 _ => {}
@@ -163,7 +163,7 @@ pub struct Vhid {
 }
 
 impl Vhid {
-    /// 接続・再接続・heartbeat を行うスレッドを起動する
+    /// Start the thread that handles connecting, reconnecting, and heartbeats
     pub fn start(params: (u64, u64, u64)) -> Self {
         let shared = Arc::new(Shared::default());
         let sh = shared.clone();
@@ -185,7 +185,7 @@ impl Vhid {
                             };
                             *sh.stream.lock().unwrap() = Some(s);
                             sh.connected.store(true, Ordering::SeqCst);
-                            crate::log!("vhid: 仮想デバイスのサービスに接続しました");
+                            crate::log!("vhid: connected to the virtual device service");
                             let sh2 = sh.clone();
                             let rt = std::thread::spawn(move || read_loop(sh2, reader));
                             let mut p = Vec::with_capacity(24);
@@ -202,12 +202,12 @@ impl Vhid {
                             }
                             let _ = rt.join();
                             sh.disconnected();
-                            crate::log!("vhid: 接続が切れました。再接続します");
+                            crate::log!("vhid: connection lost; reconnecting");
                         }
                         Err(e) => {
                             if !logged_fail {
                                 crate::log!(
-                                    "vhid: {SOCKET} に接続できません ({e})。Karabiner-DriverKit-VirtualHIDDevice が入っていて、root で動いているか確認してください"
+                                    "vhid: cannot connect to {SOCKET} ({e}). Check that Karabiner-DriverKit-VirtualHIDDevice is installed and running as root"
                                 );
                                 logged_fail = true;
                             }
@@ -247,7 +247,7 @@ impl Output for Vhid {
         self.shared.keyboard_ready.load(Ordering::SeqCst)
     }
 
-    /// Karabiner のドライバとのやり取りは root のソケットだけで完結する
+    /// Communication with the Karabiner driver happens entirely over a root-owned socket
     fn root_only(&self) -> bool {
         true
     }
@@ -276,7 +276,7 @@ impl Output for Vhid {
         if !self.ready() {
             if !self.warned {
                 crate::log!(
-                    "vhid: 仮想キーボードが準備できていないため入力を送れません ({})",
+                    "vhid: cannot send input because the virtual keyboard is not ready ({})",
                     self.status_text()
                 );
                 self.warned = true;
@@ -309,7 +309,7 @@ impl Output for Vhid {
 mod tests {
     use super::*;
 
-    /// pqrs::unix_domain_stream と virtual_hid_device_service_server の実装に合わせたバイト列になっているか
+    /// Bytes match the pqrs::unix_domain_stream and virtual_hid_device_service_server implementations
     #[test]
     fn frame_format_matches_server() {
         let (a, mut b) = UnixStream::pair().unwrap();
@@ -318,7 +318,7 @@ mod tests {
         assert!(sh.request(REQ_KEYBOARD_INITIALIZE, &[0xAA; 24]));
         let mut buf = vec![0u8; 4 + 1 + 8 + 3 + 24];
         b.read_exact(&mut buf).unwrap();
-        // [長さ BE][種別=request][request id BE][protocol version LE][request][データ]
+        // [length BE][type=request][request id BE][protocol version LE][request][data]
         assert_eq!(&buf[..4], &((1 + 8 + 3 + 24) as u32).to_be_bytes());
         assert_eq!(buf[4], MSG_REQUEST);
         assert_eq!(&buf[5..13], &1u64.to_be_bytes());
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(buf[15], REQ_KEYBOARD_INITIALIZE);
         assert_eq!(&buf[16..], &[0xAA; 24]);
 
-        // サーバーからの状態通知 (request) には空の response を返す
+        // Status notifications (requests) from the server get an empty response
         sh.respond(42);
         let mut r = [0u8; 13];
         b.read_exact(&mut r).unwrap();

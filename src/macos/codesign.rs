@@ -1,8 +1,8 @@
-//! 接続してきた相手 (unix socket の peer) が、自分と同じ署名のプログラムかを確かめる。
+//! Verify that a connecting peer (on a unix socket) is a program with the same signature as ours.
 //!
-//! uid だけを見ると、同じユーザーで動く任意のプロセス (マルウェアなど) が agent になりすまして
-//! キー入力を受け取れてしまう。そこで peer の audit token からコードを特定し、自分自身の
-//! designated requirement (署名の識別子 + 証明書。アドホック署名なら cdhash) を満たすかを見る。
+//! Checking only the uid would let any process running as the same user (e.g. malware) impersonate
+//! the agent and receive keystrokes. So we identify the peer's code from its audit token and check that
+//! it satisfies our own designated requirement (signing identifier + certificate, or cdhash if ad-hoc signed).
 
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -38,10 +38,10 @@ unsafe extern "C" {
 
 const SOL_LOCAL: libc::c_int = 0;
 const K_SEC_CS_SIGNING_INFORMATION: u32 = 1 << 1;
-/// kSecCodeSignatureRuntime: hardened runtime (DYLD_* 環境変数やライブラリの差し替えを拒否する)
+/// kSecCodeSignatureRuntime: hardened runtime (rejects DYLD_* environment variables and library substitution)
 const SIGNATURE_RUNTIME: u32 = 0x10000;
 
-/// 署名に hardened runtime が付いているか
+/// Whether the signature has hardened runtime enabled
 unsafe fn has_runtime(code: SecCodeRef) -> bool {
     unsafe {
         let mut info: CFDictionaryRef = std::ptr::null();
@@ -56,7 +56,7 @@ unsafe fn has_runtime(code: SecCodeRef) -> bool {
     }
 }
 
-/// 自分自身が hardened runtime 付きで署名されているか (されていないと peer の確認が意味をなさない)
+/// Whether we ourselves are signed with hardened runtime (without it, peer verification is meaningless)
 pub fn self_has_runtime() -> bool {
     unsafe {
         let mut me: SecCodeRef = std::ptr::null_mut();
@@ -70,7 +70,7 @@ pub fn self_has_runtime() -> bool {
 }
 const LOCAL_PEERTOKEN: libc::c_int = 0x006;
 
-/// 自分の designated requirement (プロセスの間ずっと使うので解放しない)
+/// Our own designated requirement (used for the lifetime of the process, so never released)
 fn own_requirement() -> Option<usize> {
     static REQ: OnceLock<Option<usize>> = OnceLock::new();
     *REQ.get_or_init(|| unsafe {
@@ -85,9 +85,9 @@ fn own_requirement() -> Option<usize> {
     })
 }
 
-/// peer が自分と同じ署名のプログラムで、hardened runtime 付きなら true。
-/// hardened runtime が無いと、同じバイナリに DYLD_INSERT_LIBRARIES で別のコードを読み込ませても
-/// 署名の要件を満たしてしまうため、それも要求する
+/// True if the peer is a program with the same signature as ours and has hardened runtime.
+/// Hardened runtime is also required because without it, the same binary with other code loaded via
+/// DYLD_INSERT_LIBRARIES would still satisfy the signing requirement
 pub fn peer_is_same_program(s: &UnixStream) -> bool {
     let Some(req) = own_requirement() else { return false };
     let mut token = [0u8; 32];
@@ -124,18 +124,18 @@ pub fn peer_is_same_program(s: &UnixStream) -> bool {
 mod tests {
     use super::*;
 
-    /// 同じプロセス同士の socketpair なら自分自身と一致する
+    /// A socketpair within the same process matches ourselves
     #[test]
     fn self_peer_matches() {
         let (a, _b) = UnixStream::pair().unwrap();
-        // テストバイナリは署名の状態がまちまちなので、要件が取れた場合だけ確かめる
+        // Test binaries vary in signing state, so only check when the requirement is available
         if own_requirement().is_some() {
-            // テストバイナリは hardened runtime 無しなので、自分の状態と一致することを確かめる
+            // Test binaries lack hardened runtime, so check that the result matches our own state
             assert_eq!(peer_is_same_program(&a), self_has_runtime());
         }
     }
 
-    /// 別のプログラム (nc) からの接続は一致しない
+    /// A connection from a different program (nc) does not match
     #[test]
     fn other_program_does_not_match() {
         let dir = std::env::temp_dir().join(format!("krm-sign-{}", std::process::id()));
