@@ -6,7 +6,12 @@ name: Release
 # on any Mac with a plain `sudo key-remapper install`. Without them (forks) it is only ad-hoc signed, and each
 # Mac signs it with `sudo key-remapper install --sign` using its own certificate and provisioning profile.
 #
-# Secrets (all optional, but the first three go together):
+# The secrets belong to the `release` environment, not to the repository. A Developer ID key can sign anything in
+# its owner's name, so the environment is limited to v* tags and requires a reviewer's approval: a workflow run
+# cannot reach the key unless a person lets that run through. (In a repository without such an environment,
+# GitHub creates an empty, unprotected one and the release is unsigned.)
+#
+# Environment secrets (the first three go together):
 #   DEVELOPER_ID_P12            Developer ID Application certificate with its private key (.p12, base64)
 #   DEVELOPER_ID_P12_PASSWORD   password of that .p12
 #   DEVELOPER_ID_PROFILE        Developer ID provisioning profile for com.a-taquan.key-remapper (base64)
@@ -15,7 +20,8 @@ name: Release
 #   or
 #     NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific password), NOTARY_TEAM
 #
-# The build and the contents of the tarball are in the Makefile (`make dist`).
+# The certificate is imported only after everything is built and removed before packaging, so no build script
+# runs while the key is on the runner. The build and the contents of the tarball are in the Makefile (`make dist`).
 
 on:
   push:
@@ -26,11 +32,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  SIGNED: ${{ secrets.DEVELOPER_ID_P12 != '' }}
 
 jobs:
   release:
     runs-on: macos-15
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,14 +59,25 @@ jobs:
       - name: test
         run: cargo test --locked
 
+      - name: build (universal, ad-hoc signed)
+        run: |
+          make dist-build
+          lipo -info target/dist/build/key-remapper
+
+      # From here on the signing key is on the runner; nothing is compiled after this point
       - name: import the signing certificate
-        if: env.SIGNED == 'true'
+        id: signing
         env:
           P12: ${{ secrets.DEVELOPER_ID_P12 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
           PROFILE: ${{ secrets.DEVELOPER_ID_PROFILE }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
         run: |
+          if [ -z "$P12" ]; then
+            echo "::notice::No signing secrets: this release is ad-hoc signed only (install with --sign)"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           umask 077
           mkdir "$RUNNER_TEMP/signing"
           printf '%s' "$P12" | base64 -d > "$RUNNER_TEMP/signing/cert.p12"
@@ -80,8 +97,10 @@ jobs:
           rm "$RUNNER_TEMP/signing/cert.p12"
           security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application:" \
             || { echo "DEVELOPER_ID_P12 holds no valid Developer ID Application certificate" >&2; exit 1; }
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - name: build, sign and package
+      - name: sign and notarize
+        if: steps.signing.outputs.enabled == 'true'
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
@@ -89,22 +108,19 @@ jobs:
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
           NOTARY_TEAM: ${{ secrets.NOTARY_TEAM }}
         run: |
-          if [ "$SIGNED" = true ]; then
-            if [ -f "$RUNNER_TEMP/signing/notary.p8" ]; then
-              export NOTARY_KEY="$RUNNER_TEMP/signing/notary.p8"
-            fi
-            make dist DIST_PROFILE="$RUNNER_TEMP/signing/release.provisionprofile"
-          else
-            echo "::notice::No signing secrets: this release is ad-hoc signed only (install with --sign)"
-            make dist
+          if [ -f "$RUNNER_TEMP/signing/notary.p8" ]; then
+            export NOTARY_KEY="$RUNNER_TEMP/signing/notary.p8"
           fi
-          lipo -info target/dist/build/key-remapper
+          make dist-sign DIST_PROFILE="$RUNNER_TEMP/signing/release.provisionprofile"
 
       - name: remove the signing certificate
-        if: always() && env.SIGNED == 'true'
+        if: always()
         run: |
-          security delete-keychain "$RUNNER_TEMP/signing/signing.keychain-db" || true
+          security delete-keychain "$RUNNER_TEMP/signing/signing.keychain-db" 2> /dev/null || true
           rm -rf "$RUNNER_TEMP/signing"
+
+      - name: package
+        run: make dist-package
 
       - name: GitHub Release
         env:

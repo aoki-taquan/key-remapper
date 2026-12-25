@@ -165,13 +165,18 @@ make dist DIST_PROFILE=path/to/DeveloperID.provisionprofile NOTARY_PROFILE=NAME
 Apple の公証サービスに出して、helper の app にチケットを付ける (staple)。
 `DIST_PROFILE` を付けなければアドホック署名だけの tarball になる。
 
-Release のワークフローも、次のリポジトリ secrets があれば `v*` のタグで同じことをする (無ければ署名なしの
-リリースを出す): `DEVELOPER_ID_P12` (秘密鍵ごと書き出した証明書の .p12 を base64 にしたもの)、
+Release のワークフローも、`release` という Environment に次の secrets があれば `v*` のタグで同じことをする
+(無ければ署名なしのリリースを出す): `DEVELOPER_ID_P12` (秘密鍵ごと書き出した証明書の .p12 を base64 にしたもの)、
 `DEVELOPER_ID_P12_PASSWORD`、`DEVELOPER_ID_PROFILE` (プロファイルを base64 にしたもの)、それに
 `NOTARY_KEY` (.p8 を base64 にしたもの) / `NOTARY_KEY_ID` / `NOTARY_ISSUER` か
 `NOTARY_APPLE_ID` / `NOTARY_PASSWORD` / `NOTARY_TEAM` のどちらか。
-この場合、署名用の秘密鍵はリポジトリの secrets に置くことになる。自分の Mac だけに置いておきたいなら
-secrets は設定せず、手元で `make dist` して tarball を自分で Release に上げる。
+
+Developer ID の秘密鍵は特定のアプリ用に絞れず、持っていれば自分の名義で何にでも署名できる。なので
+リポジトリの secrets ではなく Environment の secrets に置き、Environment を保護する
+(Settings > Environments > `release`): デプロイ元を `v*` のタグだけにして、承認者を必須にする。
+こうすると、ワークフローのファイルを書き換えられても、自分が承認するまでその実行は鍵を読めない。
+ワークフローは証明書をビルドの後で取り込み、パッケージ化の前に消す。
+自分の Mac だけに置いておきたいなら secrets は設定せず、手元で `make dist` して tarball を自分で Release に上げる。
 
 ## アップデート
 

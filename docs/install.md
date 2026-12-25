@@ -169,13 +169,19 @@ the hardened runtime and a secure timestamp, embeds the profile in the helper, c
 launches, submits both to Apple's notary service, and staples the ticket to the helper app.
 Without `DIST_PROFILE`, the tarball is only ad-hoc signed.
 
-The Release workflow does the same on a `v*` tag when these repository secrets are set (otherwise it
-publishes an unsigned release): `DEVELOPER_ID_P12` (the certificate with its private key as .p12,
+The Release workflow does the same on a `v*` tag when these secrets are set in the `release`
+environment (otherwise it publishes an unsigned release): `DEVELOPER_ID_P12` (the certificate with its private key as .p12,
 base64), `DEVELOPER_ID_P12_PASSWORD`, `DEVELOPER_ID_PROFILE` (the profile, base64), and either
 `NOTARY_KEY` (.p8, base64) / `NOTARY_KEY_ID` / `NOTARY_ISSUER` or
 `NOTARY_APPLE_ID` / `NOTARY_PASSWORD` / `NOTARY_TEAM`.
-The signing key then lives in the repository's secrets; to keep it on your Mac only, leave the secrets
-unset, run `make dist` locally, and upload the tarball to the Release yourself.
+
+A Developer ID key cannot be limited to one app: whoever holds it can sign anything in your name. So keep
+these as environment secrets, not repository secrets, and protect the environment
+(Settings > Environments > `release`): allow deployments from `v*` tags only, and require a reviewer.
+A run then waits for your approval before it can read the key, even if the workflow file was changed.
+The workflow imports the certificate only after the build and removes it before packaging.
+To keep the key on your Mac only, leave the secrets unset, run `make dist` locally, and upload the tarball
+to the Release yourself.
 
 ## Upgrading
 

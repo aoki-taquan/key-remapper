@@ -15,7 +15,7 @@ VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 DIST := target/dist
 DIST_NAME := key-remapper-v$(VERSION)-macos-universal
 
-.PHONY: build helper test install install-standalone uninstall corehid dist
+.PHONY: build helper test install install-standalone uninstall corehid dist dist-build dist-sign dist-package
 
 # Development build (ad-hoc signed; install --sign re-signs it)
 build:
@@ -61,8 +61,17 @@ corehid:
 #   bin/key-remapper
 #   libexec/key-remapper/key-remapper-vhid.app
 #   share/key-remapper/{examples,docs,README*.md,PRIVACY*.md,LICENSE-*}
+#
+# The three steps are separate targets so that the Release workflow can bring in the signing key only after
+# everything is built (no build script ever runs while the key is on the machine).
 DIST_PROFILE ?=
 dist:
+	$(MAKE) dist-build
+	$(MAKE) dist-sign
+	$(MAKE) dist-package
+
+# Build the universal binary and the helper (ad-hoc signed) in target/dist/build
+dist-build:
 	cargo build --release --locked --target aarch64-apple-darwin
 	cargo build --release --locked --target x86_64-apple-darwin
 	rm -rf $(DIST)
@@ -72,9 +81,18 @@ dist:
 		target/x86_64-apple-darwin/release/key-remapper
 	codesign --force --options runtime --sign - --identifier $(IDENTIFIER) $(DIST)/build/key-remapper
 	./corehid/build-helper.sh $(DIST)/build
+
+# Sign and notarize what dist-build made (does nothing without DIST_PROFILE)
+dist-sign:
 ifneq ($(DIST_PROFILE),)
 	IDENTITY="$(IDENTITY)" PROFILE="$(DIST_PROFILE)" ./corehid/sign-release.sh $(DIST)/build
+else
+	@echo "DIST_PROFILE is not set: leaving the build ad-hoc signed"
 endif
+
+# Pack target/dist/build into the tarball
+dist-package:
+	rm -rf $(DIST)/pkg
 	set -e; root=$(DIST)/pkg/$(DIST_NAME); \
 	mkdir -p "$$root/bin" "$$root/libexec/key-remapper" "$$root/share/key-remapper"; \
 	cp $(DIST)/build/key-remapper "$$root/bin/"; \
