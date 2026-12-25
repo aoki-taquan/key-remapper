@@ -47,7 +47,7 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 
    | 方式 | 必要なもの |
    |---|---|
-   | corehid (自作) | Apple Developer Program、HID Virtual Device を割り当てた App ID、その Mac を含むプロファイル |
+   | corehid (自作) | 署名済みの Release なら不要。ソースからなら Apple Developer Program、HID Virtual Device を割り当てた App ID、その Mac を含むプロファイル |
    | vhid | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (Karabiner-Elements に入っている) |
    | standalone | なし (キーボードごとの条件・メディアキー・Secure Input 中は使えない) |
 
@@ -60,13 +60,16 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
    mkdir -p ~/.config/key-remapper
    key-remapper import-karabiner > ~/.config/key-remapper/config.toml
    key-remapper check
-   sudo key-remapper install --sign     # vhid だけなら --sign なしでもよい。ドライバなしは install --standalone
+   sudo key-remapper install            # 署名済みの Release。ドライバなしは install --standalone
+   sudo key-remapper install --sign     # ソースからビルドしたもの、署名なしの Release (v0.3.0 以前)
    ```
 
-   配布物はアドホック署名だけ (開発者の証明書では署名していない)。`--sign` がその Mac のキーチェーンの証明書とプロファイルで署名してから入れる
-   (署名用の秘密鍵を CI に置かないため)。
+   v0.3.0 より後の Release は Developer ID 証明書で署名して公証してあるので、そのまま入れられる。
+   `--sign` はその Mac のキーチェーンの証明書とプロファイルで署名してから入れる。
 
-4. **入力監視を許可して確かめる**: ダイアログが出たら許可する。`key-remapper status` で
+4. **入力監視を許可して確かめる**: ダイアログが出たら許可する。macOS 27.3 以降で corehid を使うなら
+   System & App Protection Override にも key-remapper を追加する ([詳しく](docs/install.ja.md#4-許可して確かめる))。
+   `key-remapper status` で
    `ready=true` と、変換したいキーボードが `Seize` … `opened=true` になっていれば動いている
 
 困ったら `left_control + spacebar + escape` の同時押しで即終了する。ほかは [困ったとき](docs/install.ja.md#困ったとき)。
@@ -128,7 +131,8 @@ sudo ./target/release/key-remapper install --sign
 ```
 
 CI (GitHub Actions) は fmt / clippy / test / helper のビルド / shellcheck を回す。
-`v*` のタグを push すると Release を作る (アドホック署名だけ)。
+`v*` のタグを push すると Release を作る。署名用の secrets があれば Developer ID で署名して公証する
+([署名済みのリリースを作る](docs/install.ja.md#署名済みのリリースを作る))。`make dist` で同じ tarball を手元で作れる。
 
 ## ライセンス
 

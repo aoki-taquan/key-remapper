@@ -63,7 +63,9 @@ While another user is at the console (fast user switching), devices are not seiz
 - The config is read with the user's privileges, not root (regular files only, up to 1 MiB, 5 s timeout).
 - During installation, writes under the home directory and signing happen with the user's
   privileges. Signed files are copied to a root-owned location and their signatures re-verified there.
-- Release artifacts are only ad-hoc signed (no developer certificate). No signing key is stored in CI or in any build artifact.
+- Release artifacts are signed with the author's Developer ID certificate and notarized (the key is in the
+  repository's secrets, or only on the author's Mac when releases are signed locally). A fork without the
+  secrets publishes ad-hoc signed artifacts, which each Mac signs with its own certificate (`install --sign`).
 - The daemon log is root:admin 0640; the state file is root 0600.
 
 ## Limitations

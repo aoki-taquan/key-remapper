@@ -2,14 +2,20 @@ name: Release
 
 # Pushing a tag such as v0.3.0 builds a universal binary and the CoreHID helper and publishes them to a GitHub Release.
 #
-# Nothing is signed here (ad-hoc signatures only), so no signing key is stored in CI.
-# On each Mac, `sudo key-remapper install --sign` signs with the certificate in that Mac's keychain
-# and its provisioning profile before installing.
+# With the signing secrets set, the release is signed with a Developer ID certificate and notarized, and installs
+# on any Mac with a plain `sudo key-remapper install`. Without them (forks) it is only ad-hoc signed, and each
+# Mac signs it with `sudo key-remapper install --sign` using its own certificate and provisioning profile.
 #
-# Contents:
-#   bin/key-remapper
-#   libexec/key-remapper/key-remapper-vhid.app
-#   share/key-remapper/{examples,docs,README.md,README.ja.md,PRIVACY.md,PRIVACY.ja.md}
+# Secrets (all optional, but the first three go together):
+#   DEVELOPER_ID_P12            Developer ID Application certificate with its private key (.p12, base64)
+#   DEVELOPER_ID_P12_PASSWORD   password of that .p12
+#   DEVELOPER_ID_PROFILE        Developer ID provisioning profile for com.a-taquan.key-remapper (base64)
+#   Notary credentials, either
+#     NOTARY_KEY (.p8, base64), NOTARY_KEY_ID, NOTARY_ISSUER (App Store Connect API key; no issuer for an individual key)
+#   or
+#     NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific password), NOTARY_TEAM
+#
+# The build and the contents of the tarball are in the Makefile (`make dist`).
 
 on:
   push:
@@ -20,6 +26,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  SIGNED: ${{ secrets.DEVELOPER_ID_P12 != '' }}
 
 jobs:
   release:
@@ -46,38 +53,63 @@ jobs:
       - name: test
         run: cargo test --locked
 
-      - name: build key-remapper (universal)
+      - name: import the signing certificate
+        if: env.SIGNED == 'true'
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          PROFILE: ${{ secrets.DEVELOPER_ID_PROFILE }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
-          mkdir -p dist
-          lipo -create -output dist/key-remapper \
-            target/aarch64-apple-darwin/release/key-remapper \
-            target/x86_64-apple-darwin/release/key-remapper
-          codesign --force --options runtime --sign - --identifier com.a-taquan.key-remapper dist/key-remapper
-          lipo -info dist/key-remapper
+          umask 077
+          mkdir "$RUNNER_TEMP/signing"
+          printf '%s' "$P12" | base64 -d > "$RUNNER_TEMP/signing/cert.p12"
+          printf '%s' "$PROFILE" | base64 -d > "$RUNNER_TEMP/signing/release.provisionprofile"
+          if [ -n "$NOTARY_KEY" ]; then
+            printf '%s' "$NOTARY_KEY" | base64 -d > "$RUNNER_TEMP/signing/notary.p8"
+          fi
+          keychain="$RUNNER_TEMP/signing/signing.keychain-db"
+          pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pw" "$keychain"
+          security import "$RUNNER_TEMP/signing/cert.p12" -P "$P12_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$keychain" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/signing/cert.p12"
+          security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application:" \
+            || { echo "DEVELOPER_ID_P12 holds no valid Developer ID Application certificate" >&2; exit 1; }
 
-      - name: build CoreHID helper (universal, unsigned)
-        run: ./corehid/build-helper.sh dist
-
-      - name: package
+      - name: build, sign and package
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM: ${{ secrets.NOTARY_TEAM }}
         run: |
-          name="key-remapper-${GITHUB_REF_NAME}-macos-universal"
-          root="pkg/$name"
-          mkdir -p "$root/bin" "$root/libexec/key-remapper" "$root/share/key-remapper"
-          cp dist/key-remapper "$root/bin/"
-          ditto dist/key-remapper-vhid.app "$root/libexec/key-remapper/key-remapper-vhid.app"
-          cp -R examples docs README.md README.ja.md PRIVACY.md PRIVACY.ja.md LICENSE-MIT LICENSE-APACHE "$root/share/key-remapper/"
-          "$root/bin/key-remapper" --version
-          "$root/bin/key-remapper" check --config "$root/share/key-remapper/examples/full.toml" > /dev/null
-          # macOS tar stores extended attributes as ._* files, so leave them out
-          COPYFILE_DISABLE=1 tar --no-xattrs -C pkg -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          if [ "$SIGNED" = true ]; then
+            if [ -f "$RUNNER_TEMP/signing/notary.p8" ]; then
+              export NOTARY_KEY="$RUNNER_TEMP/signing/notary.p8"
+            fi
+            make dist DIST_PROFILE="$RUNNER_TEMP/signing/release.provisionprofile"
+          else
+            echo "::notice::No signing secrets: this release is ad-hoc signed only (install with --sign)"
+            make dist
+          fi
+          lipo -info target/dist/build/key-remapper
+
+      - name: remove the signing certificate
+        if: always() && env.SIGNED == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing/signing.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/signing"
 
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/*.tar.gz dist/*.sha256 \
+            target/dist/*.tar.gz target/dist/*.sha256 \
             --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

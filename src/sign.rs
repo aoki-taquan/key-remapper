@@ -1,8 +1,12 @@
 //! Signing at install time (`sudo key-remapper install --sign`).
 //!
-//! Release artifacts are not signed with a developer certificate. On each Mac, the binaries are signed
-//! with a certificate from that Mac's keychain and a provisioning profile that includes that Mac,
-//! then installed. This way the signing private key never has to live in CI or in a build artifact.
+//! Two kinds of signature are produced here:
+//!
+//! - Local (Apple Development certificate + a development profile that includes this Mac): for builds from
+//!   source and for unsigned release artifacts. Each Mac signs with its own keychain before installing.
+//! - Distribution (Developer ID Application certificate + a Developer ID profile): what `corehid/sign-release.sh`
+//!   uses to sign a release, which is then notarized. Such a release installs with a plain
+//!   `sudo key-remapper install` on any Mac.
 //!
 //! The keychain and profiles belong to the user, so signing is done inside a temporary directory
 //! by a child process running with the user's privileges (`key-remapper __sign`). Root then copies
@@ -247,6 +251,13 @@ pub struct Identity {
     pub name: String,
 }
 
+impl Identity {
+    /// Developer ID certificates sign what is distributed to other Macs (to be notarized)
+    pub fn is_developer_id(&self) -> bool {
+        self.name.starts_with("Developer ID Application:")
+    }
+}
+
 /// A line of `security find-identity -v -p codesigning`: `  1) HASH "NAME"`
 fn parse_identities(text: &str) -> Vec<Identity> {
     text.lines()
@@ -289,6 +300,8 @@ pub struct Profile {
     pub path: PathBuf,
     pub name: String,
     pub expires: String,
+    /// Not tied to registered Macs (a Developer ID profile)
+    pub all_devices: bool,
     pub entitlements: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -413,15 +426,30 @@ fn check_profile(path: &Path, decoded: &Path, team: &str, device: Option<&str>, 
         path: path.to_path_buf(),
         name,
         expires,
+        all_devices: all,
         entitlements: ents,
     })
 }
 
-fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> {
+/// A profile only works with the kind of certificate it was made for: a Developer ID profile (all devices)
+/// with a Developer ID certificate, a development profile (registered Macs) with an Apple Development one.
+/// With the wrong pairing macOS kills the helper at launch. Returns the reason if they do not match
+fn check_kind(profile: &Profile, developer_id: bool) -> Result<(), String> {
+    match (profile.all_devices, developer_id) {
+        (true, false) => Err("a Developer ID profile, but the certificate is not a Developer ID certificate".into()),
+        (false, true) => Err("a development profile, but the certificate is a Developer ID certificate".into()),
+        _ => Ok(()),
+    }
+}
+
+fn find_profile(want: Option<&Path>, team: &str, developer_id: bool, tmp: &Path) -> Result<Profile> {
     let device = this_device();
+    let read = |p: &Path| {
+        let prof = read_profile(p, team, device.as_deref(), tmp)?;
+        check_kind(&prof, developer_id).map(|()| prof)
+    };
     if let Some(p) = want {
-        return read_profile(p, team, device.as_deref(), tmp)
-            .map_err(|why| anyhow::anyhow!("{} cannot be used: {why}", p.display()));
+        return read(p).map_err(|why| anyhow::anyhow!("{} cannot be used: {why}", p.display()));
     }
     let mut best: Option<Profile> = None;
     let mut rejected = Vec::new();
@@ -435,7 +463,7 @@ fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> 
             {
                 continue;
             }
-            match read_profile(&p, team, device.as_deref(), tmp) {
+            match read(&p) {
                 Ok(prof) => {
                     if best.as_ref().is_none_or(|b| prof.expires > b.expires) {
                         best = Some(prof);
@@ -449,10 +477,16 @@ fn find_profile(want: Option<&Path>, team: &str, tmp: &Path) -> Result<Profile> 
         }
     }
     best.with_context(|| {
-        let mut msg = format!(
-            "no provisioning profile found for {team}.{IDENTIFIER} that includes {ENT_HID} and has this Mac ({}) registered.\n  Create a macOS App Development profile at developer.apple.com > Profiles and\n  put it in ~/Library/MobileDevice/Provisioning Profiles/ or pass it with --profile",
-            device.as_deref().unwrap_or("?")
-        );
+        let mut msg = if developer_id {
+            format!(
+                "no Developer ID provisioning profile found for {team}.{IDENTIFIER} that includes {ENT_HID}.\n  Create a Developer ID profile at developer.apple.com > Profiles and\n  put it in ~/Library/MobileDevice/Provisioning Profiles/ or pass it with --profile"
+            )
+        } else {
+            format!(
+                "no provisioning profile found for {team}.{IDENTIFIER} that includes {ENT_HID} and has this Mac ({}) registered.\n  Create a macOS App Development profile at developer.apple.com > Profiles and\n  put it in ~/Library/MobileDevice/Provisioning Profiles/ or pass it with --profile",
+                device.as_deref().unwrap_or("?")
+            )
+        };
         if !rejected.is_empty() {
             msg.push_str("\nRejected profiles:\n");
             msg.push_str(&rejected.join("\n"));
@@ -496,6 +530,10 @@ fn codesign(path: &Path, id: &Identity, entitlements: Option<&Path>) -> Result<(
     if let Some(e) = entitlements {
         cmd.arg("--entitlements").arg(e);
     }
+    // Notarization requires a secure timestamp. Local signatures do without one (no network needed)
+    if id.is_developer_id() {
+        cmd.arg("--timestamp");
+    }
     cmd.arg(path);
     run_ok(&mut cmd).map(|_| ())
 }
@@ -532,11 +570,11 @@ pub fn sign_into(
     };
     let Some(team) = info.team else {
         eprintln!(
-            "warning: this certificate has no team, so the CoreHID helper cannot be used (an Apple Development certificate is required)"
+            "warning: this certificate has no team, so the CoreHID helper cannot be used (an Apple Development or Developer ID certificate is required)"
         );
         return Ok(());
     };
-    let prof = match find_profile(profile, &team, out) {
+    let prof = match find_profile(profile, &team, id.is_developer_id(), out) {
         Ok(p) => p,
         Err(e) if profile.is_none() => {
             eprintln!(
@@ -724,6 +762,30 @@ mod tests {
         assert!(lint.success());
         // All-device profiles (Developer ID etc.) are usable even if this Mac's ID is unknown
         assert!(check(&profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", None), None).is_ok());
+    }
+
+    #[test]
+    fn profile_kind_must_match_certificate_kind() {
+        let dev = check(
+            &profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", Some(&[MAC])),
+            Some(MAC),
+        )
+        .unwrap();
+        let dist = check(&profile_xml(APP, true, "OSX", "2027-01-01T00:00:00Z", None), Some(MAC)).unwrap();
+        assert!(!dev.all_devices && dist.all_devices);
+        assert!(check_kind(&dev, false).is_ok());
+        assert!(check_kind(&dist, true).is_ok());
+        // A Developer ID profile outlives development ones, so it must not win the automatic choice
+        // when signing with an Apple Development certificate
+        assert!(check_kind(&dist, false).unwrap_err().contains("Developer ID profile"));
+        assert!(check_kind(&dev, true).unwrap_err().contains("development profile"));
+        let id = |name: &str| Identity {
+            hash: String::new(),
+            name: name.into(),
+        };
+        assert!(id("Developer ID Application: Someone (TEAM123456)").is_developer_id());
+        assert!(!id("Apple Development: Someone (ABCDE12345)").is_developer_id());
+        assert!(!id("Developer ID Installer: Someone (TEAM123456)").is_developer_id());
     }
 
     #[test]

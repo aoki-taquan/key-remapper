@@ -9,7 +9,7 @@ The virtual keyboard is one of the following.
 
 | Backend | Requirements | What works |
 |---|---|---|
-| **corehid** (built in) | Apple Developer Program membership, the HID Virtual Device capability on the App ID, a provisioning profile that includes the Mac | Everything, including remapping at the login window after logout |
+| **corehid** (built in) | Nothing with a signed Release. Built from source: Apple Developer Program membership, the HID Virtual Device capability on the App ID, a provisioning profile that includes the Mac | Everything, including remapping at the login window after logout |
 | **vhid** | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (installed with Karabiner-Elements) | Everything, including the login window |
 | **standalone** | Nothing | No per-keyboard conditions, no media-key output, no remapping in password fields (Secure Input) |
 
@@ -33,7 +33,13 @@ tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-unive
 export PATH="$PWD/bin:$PATH"   # the commands below use key-remapper from here
 ```
 
-If you downloaded it with a browser, it carries the quarantine attribute and will not launch. Remove it:
+Releases after v0.3.0 are signed with the author's Developer ID certificate and notarized by Apple, so
+corehid works on any Mac with nothing to prepare. To check what you have:
+`codesign -dv bin/key-remapper` prints a `TeamIdentifier=` with a team ID for a signed release and
+`Signature=adhoc` for an unsigned one.
+
+An unsigned release (v0.3.0 and earlier, or one built by a fork without signing secrets) downloaded with a
+browser carries the quarantine attribute and will not launch. Remove it:
 `xattr -dr com.apple.quarantine key-remapper-$v-macos-universal`
 
 ### From source
@@ -52,13 +58,13 @@ mkdir -p ~/.config/key-remapper
 key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # or copy one from examples/
 key-remapper check                                                     # validate the config
 
-sudo key-remapper install --sign    # corehid (or whenever you want a signed install)
-sudo key-remapper install           # vhid only (no signing)
+sudo key-remapper install           # a signed release (corehid works as is), or vhid only
+sudo key-remapper install --sign    # built from source or an unsigned release: sign on this Mac first
 key-remapper install --standalone   # no driver
 ```
 
-Without `--sign`, every build has a different signature, so you would have to grant Input
-Monitoring again after each upgrade.
+A build that is only ad-hoc signed has a different signature every time, so installed without `--sign`
+it cannot use corehid, and you would have to grant Input Monitoring again after each upgrade.
 
 ## 4. Grant permission and check
 
@@ -67,6 +73,14 @@ registration; allow it. If no dialog appears, open System Settings > Privacy & S
 Input Monitoring, click "+", and add `/Library/Application Support/key-remapper/key-remapper`
 (press ⌘⇧G to type the path). Standalone mode instead runs the binary from where it is (so keep it
 there) and needs Input Monitoring and Accessibility for that path.
+
+corehid needs one more permission, and macOS shows no dialog for it. On macOS 27.3 and later, open
+System Settings > Privacy & Security > **System & App Protection Override**, click "+", add
+`/Library/Application Support/key-remapper/key-remapper`, and choose
+"Control Your Entire Mac and All Apps" (choosing individual apps is not enough). macOS checks this
+when the helper creates the virtual keyboard; without it `status` stays at `ready=false` and the log says
+`cannot create HIDVirtualDevice`. The permission belongs to the signature, so switching between a signed
+release and your own `--sign` with a certificate of another kind means granting it (and Input Monitoring) again.
 
 ```sh
 key-remapper status
@@ -84,13 +98,15 @@ immediately (the seize is released).
 
 ## What `install --sign` does
 
-1. Picks a certificate from the keychain (`--identity`; otherwise Apple Development, then Developer ID)
+1. Picks a certificate from the keychain (`--identity`; otherwise Apple Development, then Developer ID).
+   On a signed release this replaces the author's signature with yours
 2. Signs the key-remapper binary with the hardened runtime
 3. Finds a provisioning profile for the CoreHID helper in
    `~/Library/Developer/Xcode/UserData/Provisioning Profiles`, `~/Library/MobileDevice/Provisioning Profiles`,
    and `~/.config/key-remapper/` (or `--profile`).
    Requirements: macOS platform, App ID `TEAM.com.a-taquan.key-remapper`, includes HID Virtual Device,
-   not expired, includes this Mac (or provisions all devices). If several match, the one that expires last wins
+   not expired, and of the kind that goes with the certificate: a development profile that includes this Mac
+   for Apple Development, a Developer ID profile for Developer ID. If several match, the one that expires last wins
 4. Embeds the profile in the helper, signs it with the entitlements, and checks that it launches (`--probe`)
 5. Copies everything to `/Library/Application Support/key-remapper/` (root-owned) and re-verifies the
    signatures of the copies
@@ -103,6 +119,8 @@ swapped in between. If the automatic search finds no profile, installation conti
 used if available); a `--profile` that cannot be used stops the installation. The first time, macOS asks for keychain access; choose "Always Allow".
 
 ## Preparing a new Mac for corehid
+
+This is only for builds from source and unsigned releases. A signed release needs none of it.
 
 Once (for the whole team):
 
@@ -124,14 +142,47 @@ Per Mac:
    (with Xcode, `make corehid TEAM=XXXXXXXXXX` does steps 3–4 for you)
 5. `sudo key-remapper install --sign`
 
-Once the distribution HID Virtual Device capability is approved, builds signed with Developer ID
-and notarized can be distributed, and steps 2–4 are no longer needed.
+## Making a signed release
+
+A release signed with Developer ID and notarized runs on any Mac, with no certificate, profile, or
+registered device there. Once (for the whole team):
+
+1. Request the distribution **HID Virtual Device** capability (Capability Requests on the App ID) and,
+   once Apple approves it, enable it on the App ID `com.a-taquan.key-remapper`
+2. Create a **Developer ID Application** certificate
+   ([Certificates](https://developer.apple.com/account/resources/certificates/list); only the Account Holder can)
+3. In [Profiles](https://developer.apple.com/account/resources/profiles/list), create a **Developer ID**
+   profile (under Distribution) for that App ID and certificate, and download it
+4. Notary credentials: `xcrun notarytool store-credentials NAME` (Apple ID with an app-specific password,
+   or an App Store Connect API key)
+
+Then, locally:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+make dist DIST_PROFILE=path/to/DeveloperID.provisionprofile NOTARY_PROFILE=NAME
+# → target/dist/key-remapper-vX.Y.Z-macos-universal.tar.gz (+ .sha256)
+```
+
+`make dist` builds the universal binary and the helper, and `corehid/sign-release.sh` signs both with
+the hardened runtime and a secure timestamp, embeds the profile in the helper, checks that the helper
+launches, submits both to Apple's notary service, and staples the ticket to the helper app.
+Without `DIST_PROFILE`, the tarball is only ad-hoc signed.
+
+The Release workflow does the same on a `v*` tag when these repository secrets are set (otherwise it
+publishes an unsigned release): `DEVELOPER_ID_P12` (the certificate with its private key as .p12,
+base64), `DEVELOPER_ID_P12_PASSWORD`, `DEVELOPER_ID_PROFILE` (the profile, base64), and either
+`NOTARY_KEY` (.p8, base64) / `NOTARY_KEY_ID` / `NOTARY_ISSUER` or
+`NOTARY_APPLE_ID` / `NOTARY_PASSWORD` / `NOTARY_TEAM`.
+The signing key then lives in the repository's secrets; to keep it on your Mac only, leave the secrets
+unset, run `make dist` locally, and upload the tarball to the Release yourself.
 
 ## Upgrading
 
-Get the new version (or `git pull && make install`) and run
-`sudo key-remapper install --sign` again. As long as you sign with the same certificate, the
-Input Monitoring permission is kept. `key-remapper status` tells you when the running version
+Get the new version (or `git pull && make install`) and run `sudo key-remapper install` again
+(with `--sign` if that is how you installed it). As long as the signature comes from the same team, the
+Input Monitoring permission is kept; moving between a signed release and your own `--sign` keeps it only
+if your certificate belongs to the same team. `key-remapper status` tells you when the running version
 differs from the command's version.
 
 ## Uninstalling
@@ -148,7 +199,7 @@ The config (`~/.config/key-remapper/`) and logs (`/Library/Logs/key-remapper/`,
 | Symptom | What to check |
 |---|---|
 | `status` cannot connect | `sudo launchctl print system/com.a-taquan.key-remapper`, `/Library/Logs/key-remapper/daemon.log` |
-| Stays `ready=false` | corehid: the `corehid:` / `corehid helper` lines in daemon.log (agent.log when `via=agent`). If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
+| Stays `ready=false` | corehid: if the log says `cannot create HIDVirtualDevice`, allow key-remapper under System & App Protection Override (section 4). Otherwise the `corehid:` / `corehid helper` lines in daemon.log (agent.log when `via=agent`). If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
 | `opened=false` | Input Monitoring permission. Devices reopen automatically once allowed |
 | Keys are not remapped | `key-remapper check` for config errors, `key-remapper monitor` for the key names that actually arrive |
 | Shows `via=agent` with `ready=true` | Root cannot create the virtual device on this system. Remapping works, but not at the login window |

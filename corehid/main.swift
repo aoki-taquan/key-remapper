@@ -144,7 +144,9 @@ let kbProps = HIDVirtualDevice.Properties(
     product: "key-remapper Virtual Keyboard"
 )
 guard let keyboard = HIDVirtualDevice(properties: kbProps) else {
-    say("error cannot create HIDVirtualDevice (keyboard); the entitlement com.apple.developer.hid.virtual.device is required")
+    // Two things make this fail: the entitlement is missing from the signature, or macOS denies the process that
+    // launched us (key-remapper) permission to post events. The second is decided without a dialog
+    say("error cannot create HIDVirtualDevice (keyboard). Allow /Library/Application Support/key-remapper/key-remapper in System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later; Accessibility before that). If it is allowed, the signature lacks the entitlement com.apple.developer.hid.virtual.device")
     exit(1)
 }
 await keyboard.activate(delegate: delegate)
