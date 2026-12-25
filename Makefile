@@ -11,7 +11,11 @@ PREFIX ?= $(HOME)/.local
 BIN := target/release/key-remapper
 SIGN_ARGS := --sign $(if $(IDENTITY),--identity "$(IDENTITY)") $(if $(PROFILE),--profile "$(PROFILE)")
 
-.PHONY: build helper test install install-standalone uninstall corehid
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+DIST := target/dist
+DIST_NAME := key-remapper-v$(VERSION)-macos-universal
+
+.PHONY: build helper test install install-standalone uninstall corehid dist
 
 # Development build (ad-hoc signed; install --sign re-signs it)
 build:
@@ -44,3 +48,41 @@ uninstall:
 #   make corehid TEAM=XXXXXXXXXX
 corehid:
 	TEAM="$(TEAM)" ./corehid/build.sh
+
+# Release tarball (universal) in target/dist. Needs both Rust targets:
+#   rustup target add aarch64-apple-darwin x86_64-apple-darwin
+#
+#   make dist                       ... ad-hoc signed; each Mac signs it with `install --sign`
+#   make dist DIST_PROFILE=path/to/DeveloperID.provisionprofile NOTARY_PROFILE=name
+#                                   ... signed with Developer ID and notarized; installs anywhere with a plain
+#                                       `sudo key-remapper install`. See corehid/sign-release.sh for the
+#                                       requirements and the other ways to pass notary credentials
+# Contents:
+#   bin/key-remapper
+#   libexec/key-remapper/key-remapper-vhid.app
+#   share/key-remapper/{examples,docs,README*.md,PRIVACY*.md,LICENSE-*}
+DIST_PROFILE ?=
+dist:
+	cargo build --release --locked --target aarch64-apple-darwin
+	cargo build --release --locked --target x86_64-apple-darwin
+	rm -rf $(DIST)
+	mkdir -p $(DIST)/build
+	lipo -create -output $(DIST)/build/key-remapper \
+		target/aarch64-apple-darwin/release/key-remapper \
+		target/x86_64-apple-darwin/release/key-remapper
+	codesign --force --options runtime --sign - --identifier $(IDENTIFIER) $(DIST)/build/key-remapper
+	./corehid/build-helper.sh $(DIST)/build
+ifneq ($(DIST_PROFILE),)
+	IDENTITY="$(IDENTITY)" PROFILE="$(DIST_PROFILE)" ./corehid/sign-release.sh $(DIST)/build
+endif
+	set -e; root=$(DIST)/pkg/$(DIST_NAME); \
+	mkdir -p "$$root/bin" "$$root/libexec/key-remapper" "$$root/share/key-remapper"; \
+	cp $(DIST)/build/key-remapper "$$root/bin/"; \
+	ditto $(DIST)/build/key-remapper-vhid.app "$$root/libexec/key-remapper/key-remapper-vhid.app"; \
+	cp -R examples docs README.md README.ja.md PRIVACY.md PRIVACY.ja.md LICENSE-MIT LICENSE-APACHE "$$root/share/key-remapper/"; \
+	"$$root/bin/key-remapper" --version; \
+	"$$root/bin/key-remapper" check --config "$$root/share/key-remapper/examples/full.toml" > /dev/null
+	# macOS tar stores extended attributes as ._* files, so leave them out
+	COPYFILE_DISABLE=1 tar --no-xattrs -C $(DIST)/pkg -czf $(DIST)/$(DIST_NAME).tar.gz $(DIST_NAME)
+	cd $(DIST) && shasum -a 256 $(DIST_NAME).tar.gz > $(DIST_NAME).tar.gz.sha256
+	@echo "built: $(DIST)/$(DIST_NAME).tar.gz"

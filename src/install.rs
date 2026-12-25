@@ -426,7 +426,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         if let Some(why) = reason {
             eprintln!(
                 "warning: removing the CoreHID helper because it cannot be used: {why}
-  (the Karabiner driver will be used if present; to use the helper, run `sudo key-remapper install --sign`)"
+  (the Karabiner driver will be used if present; to use the helper, install a signed release or run `sudo key-remapper install --sign`)"
             );
             let _ = std::fs::remove_dir_all(&dst);
         } else if helper_ok {
@@ -484,10 +484,15 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         system_bin().display().to_string()
     };
     println!(
-        "\nStarted ({} / user: {}).\nIf a permission dialog appears, allow it. If none appears, open\n  System Settings > Privacy & Security > Input Monitoring{}, click \"+\" and add:\n  {allow}\n  (press ⌘⇧G in the Finder dialog to type the path directly)\nIt starts working automatically once allowed.",
+        "\nStarted ({} / user: {}).\nIf a permission dialog appears, allow it. If none appears, open\n  System Settings > Privacy & Security > Input Monitoring{}, click \"+\" and add:\n  {allow}\n  (press ⌘⇧G in the Finder dialog to type the path directly){}\nIt starts working automatically once allowed.",
         if standalone { "standalone" } else { "daemon + agent" },
         user.name,
-        if standalone { " (and Accessibility)" } else { "" }
+        if standalone { " (and Accessibility)" } else { "" },
+        if standalone {
+            ""
+        } else {
+            "\nThe CoreHID virtual keyboard also needs the same path added, with full control, under\n  System Settings > Privacy & Security > System & App Protection Override\n  (macOS 27.3 and later; macOS shows no dialog for this one)"
+        }
     );
     Ok(())
 }

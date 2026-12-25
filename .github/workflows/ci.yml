@@ -65,4 +65,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck corehid/build.sh corehid/build-helper.sh
+        run: shellcheck corehid/build.sh corehid/build-helper.sh corehid/sign-release.sh

@@ -49,7 +49,7 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
 
    | Backend | Requirements |
    |---|---|
-   | corehid (built in) | Apple Developer Program, an App ID with the HID Virtual Device capability, a provisioning profile that includes the Mac |
+   | corehid (built in) | Nothing with a signed Release. From source: Apple Developer Program, an App ID with the HID Virtual Device capability, a provisioning profile that includes the Mac |
    | vhid | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (shipped with Karabiner-Elements) |
    | standalone | Nothing (no per-keyboard conditions, media keys, or Secure Input support) |
 
@@ -62,13 +62,16 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
    mkdir -p ~/.config/key-remapper
    key-remapper import-karabiner > ~/.config/key-remapper/config.toml
    key-remapper check
-   sudo key-remapper install --sign     # vhid works without --sign; without a driver use install --standalone
+   sudo key-remapper install            # a signed Release. Without a driver use install --standalone
+   sudo key-remapper install --sign     # built from source, or an unsigned Release (v0.3.0 and earlier)
    ```
 
-   Release builds are only ad-hoc signed (no developer certificate). `--sign` signs them with the certificate and provisioning profile
-   in that Mac's keychain before installing, so no signing key ever lives in CI.
+   Releases after v0.3.0 are signed with a Developer ID certificate and notarized, so they install as they are.
+   `--sign` signs with the certificate and provisioning profile in that Mac's keychain before installing.
 
-4. **Allow Input Monitoring and check**: approve the dialog. `key-remapper status` should show
+4. **Allow Input Monitoring and check**: approve the dialog. For corehid on macOS 27.3 and later, also add
+   key-remapper under System & App Protection Override ([details](docs/install.md#4-grant-permission-and-check)).
+   `key-remapper status` should show
    `ready=true`, and the keyboards you remap should be `Seize` … `opened=true`.
 
 If something goes wrong, press `left_control + spacebar + escape` together to quit immediately.
@@ -126,7 +129,8 @@ sudo ./target/release/key-remapper install --sign
 ```
 
 CI (GitHub Actions) runs fmt / clippy / test / helper build / shellcheck.
-Pushing a `v*` tag creates a Release (ad-hoc signed only).
+Pushing a `v*` tag creates a Release, signed with Developer ID and notarized when the signing secrets are
+set (see [Making a signed release](docs/install.md#making-a-signed-release)). `make dist` builds the same tarball locally.
 
 ## License
 

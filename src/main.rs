@@ -311,7 +311,9 @@ fn print_status(s: &serde_json::Value) {
     if running == mine {
         println!("version: {running}");
     } else {
-        println!("version: {running} (this command is {mine}; to reinstall, run `sudo key-remapper install --sign`)");
+        println!(
+            "version: {running} (this command is {mine}; to reinstall, run `sudo key-remapper install`, with --sign if you sign on this Mac)"
+        );
     }
     println!(
         "output:  {} (ready={})",
