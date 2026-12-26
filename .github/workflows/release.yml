@@ -20,6 +20,10 @@ name: Release
 #   or
 #     NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific password), NOTARY_TEAM
 #
+# To try the whole path without publishing anything, push a tag with an -rc suffix (v0.3.1-rc1 while Cargo.toml
+# says 0.3.1). It runs the same steps, and the result is a draft prerelease that only maintainers can see.
+# Delete the draft and the tag afterwards.
+#
 # The certificate is imported only after everything is built and removed before packaging, so no build script
 # runs while the key is on the runner. The build and the contents of the tarball are in the Makefile (`make dist`).
 
@@ -45,6 +49,7 @@ jobs:
       - name: Check tag matches Cargo.toml version
         run: |
           tag="${GITHUB_REF_NAME#v}"
+          tag="${tag%%-rc*}"
           ver="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "$tag" != "$ver" ]; then
             echo "tag v$tag does not match version $ver in Cargo.toml" >&2
@@ -122,10 +127,28 @@ jobs:
       - name: package
         run: make dist-package
 
+      # Check the tarball itself, as a user would get it, rather than the files it was made from
+      - name: verify the signed tarball
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/verify"
+          tar -xzf target/dist/*.tar.gz -C "$RUNNER_TEMP/verify"
+          root="$(echo "$RUNNER_TEMP"/verify/*)"
+          app="$root/libexec/key-remapper/key-remapper-vhid.app"
+          codesign --verify --strict --verbose=2 "$root/bin/key-remapper"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl -a -vv -t exec "$app"
+
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          case "$GITHUB_REF_NAME" in
+            *-rc*) extra="--draft --prerelease" ;;
+            *) extra="" ;;
+          esac
+          # shellcheck disable=SC2086
           gh release create "$GITHUB_REF_NAME" \
             target/dist/*.tar.gz target/dist/*.sha256 \
-            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $extra
