@@ -26,7 +26,7 @@ If you are unsure and already have Karabiner's driver, start with vhid and move 
 ### From a Release (no Rust needed)
 
 ```sh
-v=v0.3.0
+v=v0.3.1
 curl -LO https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz
 shasum -a 256 -c <(curl -sL https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz.sha256)
 tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
