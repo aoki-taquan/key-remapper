@@ -159,6 +159,8 @@ fn install_print_shows_valid_plists_without_touching_anything() {
     assert!(out.contains("/Library/LaunchDaemons/com.a-taquan.key-remapper.plist"));
     assert!(out.contains("<string>/Library/Application Support/key-remapper/key-remapper</string>"));
     assert!(out.contains("<string>/tmp/x.toml</string>"));
+    assert!(out.contains("/Library/LaunchDaemons/com.a-taquan.key-remapper.vhid.plist"));
+    assert!(out.contains("key-remapper-vhid.app/Contents/MacOS/key-remapper-vhid</string>"));
     let o = run(&["install", "--standalone", "--print"]);
     assert!(stdout(&o).contains("com.a-taquan.key-remapper.standalone"));
 }

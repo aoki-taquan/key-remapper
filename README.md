@@ -75,7 +75,7 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
    `--sign` signs with the certificate and provisioning profile in that Mac's keychain before installing.
 
 4. **Allow Input Monitoring and check**: approve the dialog. For corehid on macOS 27.3 and later, also add
-   key-remapper under System & App Protection Override ([details](docs/install.md#4-grant-permission-and-check)).
+   its helper (`key-remapper-vhid.app`, not key-remapper itself) under System & App Protection Override ([details](docs/install.md#4-grant-permission-and-check)).
    `key-remapper status` should show
    `ready=true`, and the keyboards you remap should be `Seize` … `opened=true`.
 
@@ -99,9 +99,10 @@ See [docs/architecture.md](docs/architecture.md) for details.
 
 ## Security and privacy
 
-- With vhid or corehid `via=daemon`, keystrokes are handled only by the daemon and the helper (both
-  root) and never pass through a user process. (In the corehid `via=agent` fallback and in
-  standalone mode they are handled by processes running as you.) Keystrokes are never logged
+- With vhid or corehid, keystrokes are handled only by the daemon and the helper (both
+  root) and never pass through a user process. (In standalone mode they are handled by a process
+  running as you.) The permission to control the Mac goes to the helper alone, which only forwards
+  what the daemon sends; the program that reads your keys does not hold it. Keystrokes are never logged
   (unless you explicitly enable debug logging) and never sent over the network. There is no
   network access, analytics, or telemetry.
 - The helper verifies its parent's code signature (same team, identifier, hardened runtime) and

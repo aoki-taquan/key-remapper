@@ -75,9 +75,11 @@ standalone はバイナリをその場所のまま動かす (動かさないこ�
 
 corehid にはもう一つ許可が要り、こちらは macOS がダイアログを出さない。macOS 27.3 以降では
 システム設定 > プライバシーとセキュリティ > **System & App Protection Override** の「+」から
-`/Library/Application Support/key-remapper/key-remapper` を追加し、
+`/Library/Application Support/key-remapper/key-remapper-vhid.app` を追加し、
 「Control Your Entire Mac and All Apps」を選ぶ (アプリを個別に選ぶ方式では足りない)。
-helper が仮想キーボードを作るときに macOS がこの許可を確かめる。無いと `status` は `ready=false` のままで、
+追加するのは仮想キーボードを持つ helper で、key-remapper 本体ではない。キー入力を読むプログラムには
+この許可を与えない。helper が仮想キーボードを作るときに macOS がこの許可を確かめ、許可すると
+helper は 30 秒以内に自分でやり直す。無いと `status` は `ready=false` のままで、
 ログに `cannot create HIDVirtualDevice` と出る。許可は署名に結び付いているので、署名済みの Release と
 種類の違う証明書での `--sign` を行き来すると、この許可 (と入力監視) を取り直すことになる。
 
@@ -86,13 +88,16 @@ key-remapper doctor    # ここに書いたことをまとめて調べ、問題�
 key-remapper status
 ```
 
-`doctor` は壊れているものがあると終了コード 1 を返す。仮想キーボードが起動できないときは、agent も
-ログインごとに 1 回通知を出す (macOS 自身は何も言わないので)。
+`doctor` は壊れているものがあると終了コード 1 を返す。仮想キーボードが起動できないときは、通知でも
+知らせる (daemon の起動ごとに 1 回。macOS 自身は何も言わないので)。
+
+v0.3.x から上げるとき: 以前はこの許可を key-remapper 本体に与えていた。上のとおり helper を追加し、
+一覧に残っている古い `key-remapper` の項目は消す (もう使わない)。
 
 | 項目 | 期待する値 |
 |---|---|
 | `version` | 入れた版 |
-| `output` | `corehid (via=daemon keyboard_ready=true ...)` または `vhid (...)`、`ready=true` |
+| `output` | `corehid (keyboard_ready=true ...)` または `vhid (...)`、`ready=true` |
 | `devices` | 変換したいキーボードが `Seize` … `opened=true` |
 
 仮想キーボードの準備ができるまで物理キーボードは占有しないので、途中で入力できなくなることはない。
@@ -208,11 +213,11 @@ sudo key-remapper uninstall    # launchd の登録、/Library/Application Suppor
 | 症状 | 確かめること |
 |---|---|
 | `status` が接続できない | `sudo launchctl print system/com.a-taquan.key-remapper`、`/Library/Logs/key-remapper/daemon.log` |
-| `ready=false` のまま | corehid: ログに `cannot create HIDVirtualDevice` と出ているなら System & App Protection Override で key-remapper を許可する (4 章)。それ以外は daemon.log の `corehid:` / `corehid helper` の行 (`via=agent` のときは agent.log)。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
+| `ready=false` のまま | corehid: ログに `cannot create HIDVirtualDevice` と出ているなら System & App Protection Override で helper を許可する (4 章)。それ以外は daemon.log の `corehid:` / `corehid helper` の行と `/Library/Logs/key-remapper/vhid.log`。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
 | `opened=false` | 入力監視の許可。許可すると自動で開き直す |
 | キーが変換されない | `key-remapper check` で設定のエラー、`key-remapper explain キー` で設定がそのキーをどう扱うかと理由、`key-remapper monitor` で実際に届いているキー名 |
-| `via=agent` で `ready=true` になる | root から仮想デバイスを作れない環境。動作はするが、ログイン画面では変換しない |
 | 入力できなくなった | `left_control + spacebar + escape`。それでもだめなら別のキーボードか SSH から `sudo launchctl bootout system/com.a-taquan.key-remapper` |
+| 手作業で消したあとも仮想キーボードが残る | helper は別のジョブ: `sudo launchctl bootout system/com.a-taquan.key-remapper.vhid` (`sudo key-remapper uninstall` なら両方消す) |
 
 `KEY_REMAPPER_LOG=debug` を付けて起動すると押したキーをすべてログに書く (パスワードも含む)。
 調査が終わったら必ず外し、ログを消すこと。

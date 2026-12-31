@@ -46,6 +46,8 @@ pub fn console_gate(allowed: &[u32], console: Option<u32>, root_only: bool) -> (
     (present, ok)
 }
 
+const OUTPUT_PROBLEM_NOTICE: &str = "The virtual keyboard could not start, so keys are not remapped. Run `key-remapper doctor` in a terminal to see what to allow.";
+
 pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
     DevCtx {
         names: cfg.device_names(info),
@@ -54,7 +56,7 @@ pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
     }
 }
 
-fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
+fn make_output(cfg: &Config) -> Result<Box<dyn Output>> {
     let s = &cfg.settings;
     // Only use the helper in the daemon's root-owned directory (not configurable)
     let helper = corehid::find_helper();
@@ -80,12 +82,7 @@ fn make_output(cfg: &Config, allow_uids: &[u32]) -> Result<Box<dyn Output>> {
                 bail!("CoreHID helper ({}) not found", corehid::HELPER_NAME)
             };
             log!("Output: CoreHID ({})", h.display());
-            Box::new(corehid::CoreHid::start(
-                h,
-                s.virtual_keyboard.0,
-                s.virtual_keyboard.1,
-                allow_uids.to_vec(),
-            )?)
+            Box::new(corehid::CoreHid::start(s.virtual_keyboard.0, s.virtual_keyboard.1)?)
         }
         _ => {
             if unsafe { libc::geteuid() } != 0 {
@@ -179,7 +176,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
             "Warning: this binary is not signed with the hardened runtime, so it cannot accept agent connections.\n  Reinstall with `sudo key-remapper install --sign`"
         );
     }
-    let out = make_output(&cfg, &allow_uids)?;
+    let out = make_output(&cfg)?;
 
     // The root daemon cannot show the dialog (the agent does). Only register in the list
     let perms = macos::check_permissions(true, false);
@@ -199,6 +196,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     let server = Server::start(std::path::Path::new(ipc::DAEMON_SOCKET), 0o666, allow_uids.clone(), tx)?;
     *server_slot.borrow_mut() = Some(server.clone());
 
+    let notify_server = server.clone();
     Runtime::install("daemon", cfg_path, cfg.clone(), out, move |o| {
         if let Some((kind, arg)) = runtime::effect_parts(o) {
             if !USER_PRESENT.load(Ordering::SeqCst) {
@@ -251,8 +249,19 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     let mut console_ok = true;
     let mut present = true;
     let mut console_tick: u64 = 0;
+    let mut told_problem = false;
     macos::add_timer(0.25, move || {
         console_tick += 1;
+        // macOS shows no dialog when it denies the virtual keyboard, so say it ourselves, through the agent
+        // (once per run of the daemon, and only once an agent is there to show it)
+        if console_tick % 4 == 3 && !told_problem && USER_PRESENT.load(Ordering::SeqCst) {
+            let problem = runtime::with(|rt| rt.out.problem().is_some()).unwrap_or(false);
+            let msg = Msg::Effect {
+                kind: "notify".into(),
+                arg: OUTPUT_PROBLEM_NOTICE.into(),
+            };
+            told_problem = problem && notify_server.broadcast("agent", &msg) > 0;
+        }
         if console_tick % 4 == 1 {
             let console = macos::console_uid();
             let root_only = runtime::with(|rt| rt.out.root_only()).unwrap_or(false);
