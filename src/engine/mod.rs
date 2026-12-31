@@ -164,6 +164,8 @@ pub struct Engine {
     /// Why each key did what it did, for `key-remapper explain`. Off (None) in the daemon:
     /// it would be a record of the keys being typed
     trace: Option<Vec<String>>,
+    /// The layers last reported to settings.on_layer_change
+    hook_layers: Vec<usize>,
 
     // Layers and variables
     momentary: Vec<(usize, u64)>,
@@ -209,6 +211,7 @@ impl Engine {
             suppressed: HashMap::new(),
             emitted: BTreeSet::new(),
             trace: None,
+            hook_layers: Vec::new(),
             momentary: Vec::new(),
             toggled: Vec::new(),
             oneshot_layer: None,
@@ -444,7 +447,42 @@ impl Engine {
         } else {
             self.feed(ev);
         }
+        self.layer_hook();
         std::mem::take(&mut self.outs)
+    }
+
+    /// Run settings.on_layer_change if the layers switched on by keys (held, one-shot, toggled) changed.
+    /// Layers that a `when` turns on are not reported: they follow the app or input source, not a key
+    fn layer_hook(&mut self) {
+        let mut now = Vec::new();
+        for i in self.explicit_layers() {
+            if !now.contains(&i) {
+                now.push(i);
+            }
+        }
+        if now == self.hook_layers {
+            return;
+        }
+        self.hook_layers = now;
+        let Some(cmd) = self.cfg.settings.on_layer_change.clone() else {
+            return;
+        };
+        // Top layer first, base last. Names go through the environment, quoted: a layer name is never
+        // read as shell syntax
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let mut names: Vec<&str> = self
+            .hook_layers
+            .iter()
+            .filter_map(|i| self.cfg.layers.get(*i))
+            .map(|l| l.name.as_str())
+            .collect();
+        let base = self.cfg.layers.first().map_or("base", |l| l.name.as_str());
+        names.push(base);
+        self.outs.push(Out::Shell(format!(
+            "export KEY_REMAPPER_LAYER={} KEY_REMAPPER_LAYERS={}; {cmd}",
+            quote(names[0]),
+            quote(&names.join(","))
+        )));
     }
 
     pub fn tick(&mut self, now: u64) -> Vec<Out> {
@@ -464,6 +502,7 @@ impl Engine {
             }
             self.mouse_tick();
         }
+        self.layer_hook();
         std::mem::take(&mut self.outs)
     }
 

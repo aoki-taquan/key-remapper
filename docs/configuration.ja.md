@@ -89,6 +89,7 @@ emergency_exit = ["left_control", "spacebar", "escape"]   # [] で無効
 ignore_products = ["My Device"]                           # 製品名にこれを含むデバイスも触らない (Karabiner と key-remapper は常に除外)
 restore_on_exit = true       # standalone: 終了時に hidutil の置き換えを戻す
 text_layout = "us"           # us / jis: macOS が仮想キーボードをどの配列として読むか ("text:" 用)
+# on_layer_change = "sketchybar --trigger layer"   # キーで切り替えたレイヤーが変わるたびに実行 (補足を参照)
 backend = "auto"             # auto / vhid / corehid
 # virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code は vhid だけ
 
@@ -200,6 +201,12 @@ include したファイルを保存しても、本体と同じように自動で
 - rule の `from` で左右を付けて書いた修飾キー (`right_cmd+a`、`left_shift+a`) は、そのキーそのものが
   押されている必要がある。左右を付けない名前 (`cmd+a`) はどちらでもよい。左右は `[[device_map]]` の後で
   判定するので、`right_command` に置き換えたキーは右として扱う。`optional` は左右を見ない
+- `on_layer_change` のコマンドは、キーで切り替えたレイヤー (押している間の `layer:`、one-shot、toggle) の
+  組が変わるたびに、`sh -c` であなたの権限で実行する (`shell:` と同じく agent が実行する)。
+  `KEY_REMAPPER_LAYER` にいちばん上のレイヤー、`KEY_REMAPPER_LAYERS` に全部を上から順に、最後を base
+  として入れる (`nav,num,base`)。一瞬だけ押すレイヤーでは、押したときと離したときの 2 回実行する。
+  `when` で有効になるレイヤーは知らせない。ログイン画面では何も実行しない。ステータスバーの側から
+  定期的に読むなら `key-remapper status --json` がある
 - `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
 
 ## 状態の保存

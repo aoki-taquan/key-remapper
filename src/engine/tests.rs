@@ -516,6 +516,78 @@ fn device_and_layer_conditions_on_rules() {
     assert_eq!(t.take(), "+c -c");
 }
 
+#[test]
+fn layer_change_hook() {
+    let mut t = T::new(
+        r#"
+        [settings]
+        on_layer_change = "bar update"
+        [layers.base]
+        spacebar = { tap = "spacebar", hold = "layer:nav" }
+        f13 = "toggle:num"
+        f14 = "a"
+        [layers.nav]
+        h = "left_arrow"
+        [layers."it's"]
+        when = { app = ["^x$"] }
+        [layers.num]
+        j = "1"
+        "#,
+    );
+    // Nothing is reported until something changes, and ordinary keys change nothing
+    t.tap("f14");
+    assert_eq!(t.take(), "+a -a");
+
+    // A held layer: reported when it takes effect and when it ends
+    t.down("spacebar").wait(300);
+    assert_eq!(
+        t.take(),
+        "shell:export KEY_REMAPPER_LAYER='nav' KEY_REMAPPER_LAYERS='nav,base'; bar update"
+    );
+    t.tap("h");
+    assert_eq!(t.take(), "+left_arrow -left_arrow");
+    t.up("spacebar");
+    assert_eq!(
+        t.take(),
+        "shell:export KEY_REMAPPER_LAYER='base' KEY_REMAPPER_LAYERS='base'; bar update"
+    );
+
+    // Toggled, then another one held on top: the top layer comes first
+    t.tap("f13");
+    assert!(t.take().contains("KEY_REMAPPER_LAYERS='num,base'"));
+    t.down("spacebar").wait(300);
+    assert!(
+        t.take()
+            .contains("KEY_REMAPPER_LAYER='nav' KEY_REMAPPER_LAYERS='nav,num,base'")
+    );
+    t.up("spacebar");
+    assert!(t.take().contains("KEY_REMAPPER_LAYER='num'"));
+
+    // A layer turned on by `when` follows the app, not a key: it is not reported
+    t.app("x");
+    t.tap("f14");
+    assert_eq!(t.take(), "+a -a");
+}
+
+#[test]
+fn layer_names_are_quoted_for_the_hook() {
+    let mut t = T::new(
+        r#"
+        [settings]
+        on_layer_change = "true"
+        [layers.base]
+        f13 = "toggle:it's; rm -rf"
+        [layers."it's; rm -rf"]
+        a = "b"
+        "#,
+    );
+    t.tap("f13");
+    assert_eq!(
+        t.take(),
+        "shell:export KEY_REMAPPER_LAYER='it'\\''s; rm -rf' KEY_REMAPPER_LAYERS='it'\\''s; rm -rf,base'; true"
+    );
+}
+
 /// On a JIS layout `@` is its own key and a backslash is Option + yen
 #[test]
 fn text_follows_the_layout() {
