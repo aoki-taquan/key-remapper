@@ -341,6 +341,15 @@ fn start_hid() {
     );
 }
 
+/// The `agent` part of the status: the last report, unless it is too old to mean the agent is still there
+fn agent_json(last: Option<(std::time::Instant, bool)>, now: std::time::Instant) -> serde_json::Value {
+    let agent = last.filter(|(at, _)| now.saturating_duration_since(*at) < AGENT_TIMEOUT);
+    serde_json::json!({
+        "connected": agent.is_some(),
+        "input_monitoring": agent.map(|(_, im)| im),
+    })
+}
+
 pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
     let ServerEvent::Message(id, msg) = ev else { return };
     match msg {
@@ -356,14 +365,7 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
         }
         Msg::Status => {
             let mut status = runtime::status_json(rt);
-            let agent = AGENT_STATE
-                .lock()
-                .unwrap()
-                .filter(|(at, _)| at.elapsed() < AGENT_TIMEOUT);
-            status["agent"] = serde_json::json!({
-                "connected": agent.is_some(),
-                "input_monitoring": agent.map(|(_, im)| im),
-            });
+            status["agent"] = agent_json(*AGENT_STATE.lock().unwrap(), std::time::Instant::now());
             server.send(id, &Msg::StatusReply { status })
         }
         Msg::Reload => {
@@ -408,7 +410,8 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::console_gate;
+    use super::{agent_json, console_gate};
+    use crate::ipc::Msg;
 
     #[test]
     fn console_gate_decides_who_gets_remapped() {
@@ -425,5 +428,40 @@ mod tests {
         // No --allow-uid (started manually): always seize
         assert_eq!(console_gate(&[], None, false), (true, true));
         assert_eq!(console_gate(&[], Some(502), false), (true, true));
+    }
+
+    #[test]
+    fn agent_report_expires() {
+        use serde_json::json;
+        let t0 = std::time::Instant::now();
+        let later = |s| t0 + std::time::Duration::from_secs(s);
+        assert_eq!(
+            agent_json(None, t0),
+            json!({ "connected": false, "input_monitoring": null })
+        );
+        assert_eq!(
+            agent_json(Some((t0, false)), later(10)),
+            json!({ "connected": true, "input_monitoring": false })
+        );
+        assert_eq!(
+            agent_json(Some((t0, true)), later(34)),
+            json!({ "connected": true, "input_monitoring": true })
+        );
+        // Three missed reports: gone
+        assert_eq!(
+            agent_json(Some((t0, true)), later(36)),
+            json!({ "connected": false, "input_monitoring": null })
+        );
+    }
+
+    /// The agent's report is a message the daemon can read (and an old message set still parses)
+    #[test]
+    fn agent_state_message_round_trip() {
+        let line = serde_json::to_string(&Msg::AgentState { input_monitoring: true }).unwrap();
+        assert_eq!(line, r#"{"type":"agent_state","input_monitoring":true}"#);
+        assert!(matches!(
+            serde_json::from_str::<Msg>(&line),
+            Ok(Msg::AgentState { input_monitoring: true })
+        ));
     }
 }

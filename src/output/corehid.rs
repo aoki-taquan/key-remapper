@@ -102,6 +102,22 @@ struct Shared {
 /// Set on the agent side when the helper it launched could not start the virtual keyboard
 pub static HELPER_FAILED: AtomicBool = AtomicBool::new(false);
 
+/// What a helper status line says about starting the virtual keyboard: Some(true) if it failed,
+/// Some(false) if the keyboard is up, None if the line is about something else.
+/// (An error while sending a report, or a missing virtual mouse, is not a failure to start.)
+fn startup_result(line: &str) -> Option<bool> {
+    let l = line.trim();
+    if l == "ready keyboard" {
+        Some(false)
+    } else if l.starts_with("error cannot create HIDVirtualDevice (keyboard)")
+        || l.starts_with("error refusing to start")
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// The text of a helper status line if it reports an error
 fn error_text(line: &str) -> Option<String> {
     let t = line.trim().strip_prefix("error ")?;
@@ -512,12 +528,8 @@ fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
             crate::log!("corehid helper: {t}");
-            match line.trim() {
-                "ready keyboard" => HELPER_FAILED.store(false, Ordering::SeqCst),
-                l if l.starts_with("error ") && !l.starts_with("error dispatch") => {
-                    HELPER_FAILED.store(true, Ordering::SeqCst)
-                }
-                _ => {}
+            if let Some(failed) = startup_result(&line) {
+                HELPER_FAILED.store(failed, Ordering::SeqCst);
             }
             if sock_w.write_all(format!("{line}\n").as_bytes()).is_err() {
                 break;
@@ -692,5 +704,22 @@ mod tests {
         assert_eq!(error_text("error cannot do it\n").as_deref(), Some("cannot do it"));
         assert_eq!(error_text("ready keyboard"), None);
         assert_eq!(error_text("errors are fine"), None);
+
+        // Exactly the lines the real helper prints (corehid/main.swift)
+        let swift = include_str!("../../corehid/main.swift");
+        for said in [
+            "error cannot create HIDVirtualDevice (keyboard)",
+            "error refusing to start",
+        ] {
+            assert!(
+                swift.contains(&format!("say(\"{said}")),
+                "the helper no longer says: {said}"
+            );
+            assert_eq!(startup_result(&format!("{said}. More text")), Some(true));
+        }
+        assert_eq!(startup_result("ready keyboard\n"), Some(false));
+        assert_eq!(startup_result("ready pointing"), None);
+        assert_eq!(startup_result("error cannot create HIDVirtualDevice (pointing)"), None);
+        assert_eq!(startup_result("error dispatch: timeout"), None);
     }
 }
