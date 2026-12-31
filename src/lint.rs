@@ -57,6 +57,24 @@ fn layers_in(a: &Action, out: &mut HashSet<usize>) {
     }
 }
 
+/// Strings typed by `text:`, however deeply nested
+fn texts_in<'a>(a: &'a Action, out: &mut Vec<&'a str>) {
+    match a {
+        Action::Text(t) => out.push(t),
+        Action::Macro(v) => v.iter().for_each(|a| texts_in(a, out)),
+        Action::TapHold(t) => {
+            texts_in(&t.tap, out);
+            texts_in(&t.hold, out);
+        }
+        Action::Alone(t) => {
+            texts_in(&t.alone, out);
+            texts_in(&t.hold, out);
+        }
+        Action::TapDance(t) => t.actions.iter().for_each(|a| texts_in(a, out)),
+        _ => {}
+    }
+}
+
 fn actions(cfg: &Config) -> impl Iterator<Item = &Action> {
     cfg.layers
         .iter()
@@ -98,6 +116,25 @@ pub fn warnings(cfg: &Config) -> Vec<String> {
             out.push(format!(
                 "layer \"{0}\" is never used: nothing switches to it (\"layer:{0}\", \"toggle:{0}\", ...) and it has no `when`",
                 l.name
+            ));
+        }
+    }
+
+    // ---- `text:` with characters no key types ----
+    let mut texts = Vec::new();
+    for a in actions(cfg) {
+        texts_in(a, &mut texts);
+    }
+    let layout = cfg.settings.text_layout;
+    let mut reported = HashSet::new();
+    for t in texts {
+        let bad: String = t
+            .chars()
+            .filter(|c| crate::keys::text_key(*c, layout).is_none())
+            .collect();
+        if !bad.is_empty() && reported.insert(t) {
+            out.push(format!(
+                "\"text:{t}\" skips {bad:?}: `text:` presses keys, so it can only type the characters on the keyboard (ASCII)"
             ));
         }
     }
@@ -221,6 +258,17 @@ to = "home"
         ] {
             assert!(warn(cfg).is_empty(), "{cfg}\n{:?}", warn(cfg));
         }
+    }
+
+    #[test]
+    fn text_that_cannot_be_typed() {
+        let w = warn("[layers.base]\na = \"text:こんにちは!\"\n");
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("skips \"こんにちは\""), "{w:?}");
+        assert!(warn("[layers.base]\na = \"text:Hello, world! \\\\ ~\"\n").is_empty());
+        // The yen sign is a key on a JIS keyboard only
+        assert_eq!(warn("[layers.base]\na = \"text:¥100\"\n").len(), 1);
+        assert!(warn("[settings]\ntext_layout = \"jis\"\n[layers.base]\na = \"text:¥100\"\n").is_empty());
     }
 
     #[test]

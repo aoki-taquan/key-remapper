@@ -88,6 +88,7 @@ scroll_interval_ms = 50
 emergency_exit = ["left_control", "spacebar", "escape"]   # [] で無効
 ignore_products = ["My Device"]                           # 製品名にこれを含むデバイスも触らない (Karabiner と key-remapper は常に除外)
 restore_on_exit = true       # standalone: 終了時に hidutil の置き換えを戻す
+text_layout = "us"           # us / jis: macOS が仮想キーボードをどの配列として読むか ("text:" 用)
 backend = "auto"             # auto / vhid / corehid
 # virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code は vhid だけ
 
@@ -144,7 +145,7 @@ to = "escape"
 | `"none"` | キーを無効にする |
 | `"_"` | 透過: 下のレイヤーに通す |
 | `["a", "b"]` | 順に送る (マクロ) |
-| `"text:Hello"` | 文字列を打つ (US 配列の ASCII) |
+| `"text:Hello"` | 文字列を打つ (ASCII)。US 配列のキーを押す。記号がずれるなら `text_layout = "jis"` にする |
 | `"layer:X"` `"toggle:X"` `"oneshot:X"` `"to:X"` | レイヤー |
 | `"sticky:shift"` `"caps_word"` `"leader"` | ワンショット修飾キー / Caps Word / リーダー |
 | `"mouse:up"` `"scroll:down"` `"button1"` | マウス |
