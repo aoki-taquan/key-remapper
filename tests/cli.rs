@@ -46,12 +46,19 @@ fn version_and_help() {
 
 #[test]
 fn examples_pass_check() {
-    for f in ["examples/config.toml", "examples/full.toml"] {
-        let p = root().join(f);
+    // Every file in examples/, so that a new example cannot be added without being checked
+    let mut n = 0;
+    for e in std::fs::read_dir(root().join("examples")).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_none_or(|x| x != "toml") {
+            continue;
+        }
         let o = run(&["check", "--config", p.to_str().unwrap()]);
-        assert!(o.status.success(), "{f}: {}", stderr(&o));
+        assert!(o.status.success(), "{}: {}", p.display(), stderr(&o));
         assert!(stdout(&o).starts_with("OK: "));
+        n += 1;
     }
+    assert!(n >= 7, "only {n} examples found");
 }
 
 #[test]

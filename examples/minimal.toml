@@ -1,0 +1,9 @@
+# The smallest useful config: Caps Lock becomes Control on every keyboard.
+# Copy it to ~/.config/key-remapper/config.toml and grow it from there.
+#
+#   key-remapper monitor   prints the name of each key as you press it
+#   key-remapper keys      lists every key name
+#   key-remapper check     validates the file
+
+[[device_map]]
+map = { caps_lock = "left_control" }

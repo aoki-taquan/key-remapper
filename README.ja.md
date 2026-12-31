@@ -36,8 +36,13 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 | Karabiner の設定の変換 | `key-remapper import-karabiner` |
 
 設定の書き方は [docs/configuration.ja.md](docs/configuration.ja.md)。例:
-- [`examples/config.toml`](examples/config.toml) — Karabiner の設定をそのまま移植したもの
+- [`examples/minimal.toml`](examples/minimal.toml) — 最小の設定 (Caps Lock → Control)。まずはここから
+- [`examples/eisuu-kana.toml`](examples/eisuu-kana.toml) — ⌘ の単押しで英数 / かなを切り替える
+- [`examples/nav-layer.toml`](examples/nav-layer.toml) — Space を押している間、h / j / k / l が矢印キー
+- [`examples/emacs-cursor.toml`](examples/emacs-cursor.toml) — 指定したアプリで Emacs 風のカーソル移動
+- [`examples/external-keyboard.toml`](examples/external-keyboard.toml) — キーボードごとに別の設定
 - [`examples/full.toml`](examples/full.toml) — 全機能の例 (MacBook 内蔵キーボードに 40% 配列を載せる)
+- [`examples/author.toml`](examples/author.toml) — 作者自身の設定 (Karabiner-Elements から移植したもの)
 
 ## はじめかた
 

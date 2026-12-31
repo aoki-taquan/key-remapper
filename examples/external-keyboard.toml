@@ -1,0 +1,19 @@
+# Different settings per keyboard: swap ⌘ and ⌥ on an external (Windows-layout) keyboard only,
+# and leave the built-in keyboard alone.
+#
+# Replace the IDs below with your keyboard's. `key-remapper devices` lists what is connected:
+#   REALFORCE 87 US (0x0853:0x0146)   →   vendor_id = 0x0853, product_id = 0x0146
+# A keyboard can also be matched by part of its product name (the built-in one has no IDs):
+#   product = "Apple Internal Keyboard"
+
+[devices.external]
+vendor_id = 0x1234
+product_id = 0x5678
+
+# No `devices` = every keyboard
+[[device_map]]
+map = { caps_lock = "left_control" }
+
+[[device_map]]
+devices = ["external"]
+map = { left_command = "left_option", left_option = "left_command", right_command = "right_option", right_option = "right_command" }
