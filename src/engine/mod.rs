@@ -760,6 +760,7 @@ impl Engine {
         let rule = cfg.rules.iter().find(|r| {
             r.key == key.1
                 && held.contains(r.mandatory)
+                && r.sides.iter().all(|u| self.emitted.contains(u))
                 && r.optional.contains(held.minus(r.mandatory))
                 && self.cond_ok(&r.when, key.0, true)
         });

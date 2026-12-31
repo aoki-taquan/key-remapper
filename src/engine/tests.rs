@@ -789,3 +789,65 @@ fn persist_roundtrip_and_reload_keeps_toggles() {
     t2.record(outs);
     assert!(t2.e.persist().toggled.is_empty());
 }
+
+const SIDED: &str = r#"
+[[rule]]
+from = "right_cmd+a"
+to = "b"
+[[rule]]
+from = "left_command+a"
+to = "c"
+[[rule]]
+from = "cmd+h"
+to = "d"
+[[rule]]
+from = "right_shift+right_option+j"
+to = "e"
+"#;
+
+#[test]
+fn rule_distinguishes_left_and_right_modifiers() {
+    let mut t = T::new(SIDED);
+    t.down("right_command").down("a");
+    assert_eq!(t.take(), "+right_command -right_command +b");
+    t.up("a").up("right_command");
+    assert_eq!(t.take(), "-b +right_command -right_command");
+
+    t.down("left_command").tap("a").up("left_command");
+    assert_eq!(
+        t.take(),
+        "+left_command -left_command +c -c +left_command -left_command"
+    );
+
+    // A name without a side accepts either key
+    for side in ["left_command", "right_command"] {
+        t.down(side).tap("h").up(side);
+        assert_eq!(t.take(), format!("+{side} -{side} +d -d +{side} -{side}"));
+    }
+}
+
+#[test]
+fn sided_rule_needs_every_named_key() {
+    let mut t = T::new(SIDED);
+    // The wrong shift: the rule does not apply and the keys go through as they are
+    t.down("left_shift")
+        .down("right_option")
+        .tap("j")
+        .up("right_option")
+        .up("left_shift");
+    assert_eq!(t.take(), "+left_shift +right_option +j -j -right_option -left_shift");
+
+    t.down("right_shift").down("right_option").down("j");
+    assert_eq!(t.take(), "+right_shift +right_option -right_shift -right_option +e");
+    t.up("j").up("right_option").up("right_shift");
+}
+
+#[test]
+fn sided_rule_is_judged_after_device_map() {
+    // The key that acts as right command (here the physical left option) is what counts
+    let cfg = format!("[[device_map]]\nmap = {{ left_option = \"right_command\" }}\n{SIDED}");
+    let mut t = T::new(&cfg);
+    t.down("left_option").down("a");
+    assert_eq!(t.take(), "+right_command -right_command +b");
+    t.up("a").up("left_option");
+}

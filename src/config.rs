@@ -315,6 +315,8 @@ pub struct Rule {
     pub description: String,
     pub key: Usage,
     pub mandatory: Mods,
+    /// Modifiers in `from` written with a side (`right_cmd`): that very key must be the one held
+    pub sides: Vec<Usage>,
     pub optional: Mods,
     pub action: Action,
     pub when: Cond,
@@ -721,20 +723,27 @@ pub fn parse_keys(s: &str) -> Result<Action> {
     Ok(Action::Keys { mods, key })
 }
 
-/// "ctrl+a" -> (required modifiers, key)
-fn parse_from(s: &str) -> Result<(Mods, Usage)> {
+/// "ctrl+a" -> (required modifiers, the ones that must be on a given side, key).
+/// "right_cmd+a" requires the right Command key; "cmd+a" accepts either
+fn parse_from(s: &str) -> Result<(Mods, Vec<Usage>, Usage)> {
     let parts: Vec<&str> = s.split('+').map(str::trim).collect();
     let (key, mods) = parts.split_last().ok_or_else(|| anyhow!("empty key spec"))?;
     let mut m = Mods::NONE;
+    let mut sides = Vec::new();
     for p in mods {
-        let pm = Mods::parse(p).ok_or_else(|| anyhow!("unknown modifier: {p}"))?;
+        let (pm, side) = Mods::parse_sided(p).ok_or_else(|| anyhow!("unknown modifier: {p}"))?;
         if pm == Mods::ALL {
             bail!("any can only be used in optional");
         }
         m = m.union(pm);
+        if let Some(u) = side
+            && !sides.contains(&u)
+        {
+            sides.push(u);
+        }
     }
     let u = keys::lookup(key).ok_or_else(|| anyhow!("unknown key: {key}"))?;
-    Ok((m, u))
+    Ok((m, sides, u))
 }
 
 fn key_usage(name: &str, ctx: &str) -> Result<Usage> {
@@ -904,7 +913,7 @@ pub fn parse(text: &str) -> Result<Config> {
     let mut rules = Vec::new();
     for (i, r) in raw.rule.iter().enumerate() {
         let c = format!("[[rule]] #{} ({})", i + 1, r.from);
-        let (mandatory, key) = parse_from(&r.from).with_context(|| c.clone())?;
+        let (mandatory, sides, key) = parse_from(&r.from).with_context(|| c.clone())?;
         let mut optional = Mods::NONE;
         for o in &r.optional {
             optional = optional.union(Mods::parse(o).ok_or_else(|| anyhow!("{c}: unknown modifier: {o}"))?);
@@ -913,6 +922,7 @@ pub fn parse(text: &str) -> Result<Config> {
             description: r.description.clone().unwrap_or_else(|| r.from.clone()),
             key,
             mandatory,
+            sides,
             optional,
             action: ctx.action(&r.to, &c)?,
             when: r
@@ -1317,6 +1327,21 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "should fail: {bad}");
         }
+    }
+
+    #[test]
+    fn rule_from_keeps_the_side_of_a_modifier() {
+        let c = parse(
+            "[[rule]]\nfrom = \"right_cmd+left_shift+a\"\nto = \"b\"\n[[rule]]\nfrom = \"cmd+shift+a\"\nto = \"b\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.rules[0].mandatory, Mods::CMD.union(Mods::SHIFT));
+        assert_eq!(c.rules[0].sides, vec![keys::RIGHT_COMMAND, keys::LEFT_SHIFT]);
+        assert_eq!(c.rules[1].mandatory, Mods::CMD.union(Mods::SHIFT));
+        assert!(c.rules[1].sides.is_empty());
+        // Sides mean nothing for optional modifiers, which only say what else may be held
+        let c = parse("[[rule]]\nfrom = \"a\"\noptional = [\"right_shift\"]\nto = \"b\"\n").unwrap();
+        assert_eq!(c.rules[0].optional, Mods::SHIFT);
     }
 
     #[test]

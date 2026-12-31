@@ -67,7 +67,6 @@
 
 - MacBook 内蔵キーボードの占有は OS の変更で壊れうる (macOS 26.4 のベータで一時的に
   Karabiner 含め全滅した前例がある)。そのときは standalone に切り替えれば動く
-- 左右を区別した修飾キー条件 (右⌘ のときだけ、など) は未対応 (出力では right_cmd を指定できる)
 - `text:` は US 配列の ASCII のみ
 - standalone モードでは、キーボードごとの条件・メディアキー等の出力・Secure Input 中の動作が使えない
 
