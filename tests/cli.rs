@@ -83,6 +83,25 @@ fn explain_simulates_without_a_daemon() {
     assert!(!o.status.success() && stderr(&o).contains("unknown key"));
 }
 
+/// The scripts must at least parse in the shells they are for (skipped for a shell that is not installed)
+#[test]
+fn completion_scripts_parse() {
+    for (shell, check) in [("zsh", "-n"), ("bash", "-n"), ("fish", "--no-execute")] {
+        let o = run(&["completions", shell]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        let d = std::env::temp_dir().join(format!("krm-comp-{shell}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("script");
+        std::fs::write(&f, stdout(&o)).unwrap();
+        if let Ok(r) = std::process::Command::new(shell).arg(check).arg(&f).output() {
+            assert!(r.status.success(), "{shell}: {}", String::from_utf8_lossy(&r.stderr));
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+    assert!(!run(&["completions", "powershell"]).status.success());
+    assert!(!run(&["completions"]).status.success());
+}
+
 #[test]
 fn examples_pass_check() {
     // Every file in examples/, so that a new example cannot be added without being checked

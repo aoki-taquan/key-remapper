@@ -119,7 +119,8 @@ explain KEYS... [--app ID] [--device NAME] [--hold MS]
 init                                  print a starting config that names the keyboards connected now
 import-karabiner [PATH] [--profile NAME]
                                       convert karabiner.json (default ~/.config/karabiner/karabiner.json)
-status / reload / pause / resume      control the running instance
+status / reload / pause / resume      control the running instance (status --json for scripts)
+completions zsh|bash|fish             print a shell completion script
 doctor                                check the installation and permissions; says how to fix what is wrong
 install [--sign [--identity X] [--profile P]] [--standalone] [--config PATH] [--print]
                                       register with launchd (--sign signs first; --print only prints the plists)
