@@ -67,6 +67,12 @@ pub enum ServerEvent {
     Closed,
 }
 
+/// What only the agent may say. Any other process of the same user could otherwise pose as it: take the
+/// agent role, feed the engine an app name, or make `doctor` report a healthy agent
+fn agent_only(m: &Msg) -> bool {
+    matches!(m, Msg::Hello { .. } | Msg::Context { .. } | Msg::AgentState { .. })
+}
+
 /// Cap on queued outgoing messages, so a peer that never reads cannot make us use unbounded memory
 const SEND_QUEUE: usize = 256;
 /// Limits on concurrent connections and line length (so the root daemon's memory/threads cannot be exhausted)
@@ -186,7 +192,7 @@ impl Server {
                                     c.1 = role;
                                 }
                             }
-                            Msg::Hello { .. } | Msg::Context { .. } if !trusted => {
+                            m if !trusted && agent_only(&m) => {
                                 log_rate_limited(&rl, || {
                                     "ipc: ignored an agent message from a connection whose code signature does not match key-remapper"
                                         .into()
@@ -275,6 +281,20 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_agent_may_speak_for_the_agent() {
+        assert!(agent_only(&Msg::Hello { role: "agent".into() }));
+        assert!(agent_only(&Msg::Context {
+            app: None,
+            input_source: None
+        }));
+        assert!(agent_only(&Msg::AgentState { input_monitoring: true }));
+        // What the CLI of the same user sends is not restricted to the agent
+        for m in [Msg::Status, Msg::Reload, Msg::Pause, Msg::Resume] {
+            assert!(!agent_only(&m), "{m:?}");
+        }
+    }
 
     /// The sender (main thread) does not block even if a peer never reads
     #[test]

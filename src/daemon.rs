@@ -106,18 +106,21 @@ fn user_loader(uid: Option<u32>) -> runtime::Loader {
         let Some(uid) = uid else {
             return crate::config::load(path);
         };
-        let gid = unsafe {
+        let (gid, home) = unsafe {
             let pw = libc::getpwuid(uid);
             if pw.is_null() {
                 bail!("No user found for uid {uid}");
             }
-            (*pw).pw_gid
+            let home = std::ffi::CStr::from_ptr((*pw).pw_dir).to_string_lossy().into_owned();
+            ((*pw).pw_gid, home)
         };
         let mut child = Command::new(std::env::current_exe()?)
             .arg("__read-config")
             .arg(path)
             .uid(uid)
             .gid(gid)
+            // `include = ["~/..."]` means the user's home, not the daemon's (launchd gives root none)
+            .env("HOME", home)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
