@@ -517,6 +517,79 @@ fn device_and_layer_conditions_on_rules() {
 }
 
 #[test]
+fn passthrough_apps() {
+    let mut t = T::new(
+        r#"
+        [settings]
+        passthrough_apps = ['^com\.vm\.', "@games"]
+        [app_groups]
+        games = ['^com\.game$']
+        [[device_map]]
+        map = { caps_lock = "left_control" }
+        [layers.base]
+        a = "b"
+        f13 = "sticky:shift"
+        [[rule]]
+        from = "ctrl+h"
+        to = "delete_or_backspace"
+        "#,
+    );
+    t.app("com.apple.Safari").tap("a").tap("caps_lock");
+    assert_eq!(t.take(), "+b -b +left_control -left_control");
+
+    // In the VM: no layer, no rule, not even the device map
+    t.app("com.vm.fusion").tap("a").tap("caps_lock");
+    assert_eq!(t.take(), "+a -a +caps_lock -caps_lock");
+    t.down("left_control").tap("h").up("left_control");
+    assert_eq!(t.take(), "+left_control +h -h -left_control");
+    assert!(t.e.status().passthrough);
+
+    // A group works too, and leaving brings everything back
+    t.app("com.game").tap("a");
+    assert_eq!(t.take(), "+a -a");
+    t.app("com.apple.Safari").tap("a");
+    assert_eq!(t.take(), "+b -b");
+    assert!(!t.e.status().passthrough);
+}
+
+/// The app changes while a key is down (Command, while cycling through apps): the mode changes only
+/// once every key is up, so nothing is released under the finger and no release goes missing
+#[test]
+fn passthrough_switches_only_between_key_presses() {
+    let cfg = r#"
+        [settings]
+        passthrough_apps = ['^vm$']
+        [[device_map]]
+        map = { caps_lock = "left_control" }
+        [layers.base]
+        a = "b"
+        f13 = "sticky:shift"
+        "#;
+    // Into the passthrough app with a remapped key held
+    let mut t = T::new(cfg);
+    t.app("x").down("caps_lock");
+    assert_eq!(t.take(), "+left_control");
+    t.app("vm").tap("a");
+    assert_eq!(t.take(), "+b -b", "still the old mode while a key is held");
+    t.up("caps_lock");
+    assert_eq!(t.take(), "-left_control");
+    t.tap("a");
+    assert_eq!(t.take(), "+a -a");
+
+    // Out of it with a key held
+    t.down("caps_lock").app("x").tap("a").up("caps_lock");
+    assert_eq!(t.take(), "+caps_lock +a -a -caps_lock");
+    t.tap("a");
+    assert_eq!(t.take(), "+b -b");
+
+    // A pending one-shot modifier does not leak into the passthrough app
+    t.tap("f13");
+    t.app("vm").tap("a");
+    let out = t.take();
+    assert!(out.ends_with("+a -a") && !out.contains("+left_shift +a"), "{out}");
+}
+
+#[test]
 fn layer_change_hook() {
     let mut t = T::new(
         r#"
