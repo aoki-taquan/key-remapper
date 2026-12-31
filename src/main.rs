@@ -1,6 +1,7 @@
 #![allow(non_upper_case_globals)]
 
 mod agent;
+mod completions;
 mod config;
 mod daemon;
 mod doctor;
@@ -70,7 +71,8 @@ Configuration:
                                    Convert karabiner.json and write it to stdout
 
 Control the running instance:
-  status                           Show state (layers, variables, devices)
+  status [--json]                  Show state (layers, variables, devices); --json for scripts
+  completions zsh|bash|fish        Print a shell completion script
   doctor                           Check the installation and permissions, and say how to fix what is wrong
   reload                           Reload the config (also happens automatically on save)
   pause / resume                   Pause / resume
@@ -253,10 +255,20 @@ fn real_main() -> Result<()> {
                 .unwrap_or_else(|| config::home_dir().join(".config/karabiner/karabiner.json"));
             print!("{}", import::import(&path, profile.as_deref())?);
         }
+        "completions" => {
+            let shell = args.positional(1)?;
+            let Some(shell) = shell.first() else {
+                bail!("usage: key-remapper completions zsh|bash|fish");
+            };
+            print!("{}", completions::script(shell)?);
+        }
         "status" => {
+            let json = args.take_flag("--json");
             args.done()?;
             let reply = ipc::request(&ipc::Msg::Status)?;
             match reply {
+                // For scripts and status bars: the same data, as one JSON object
+                ipc::Msg::StatusReply { status } if json => println!("{}", serde_json::to_string_pretty(&status)?),
                 ipc::Msg::StatusReply { status } => print_status(&status),
                 other => println!("{other:?}"),
             }
