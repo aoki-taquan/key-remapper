@@ -73,7 +73,7 @@ Configuration:
 
 Control the running instance:
   status [--json]                  Show state (layers, variables, devices); --json for scripts
-  doctor                           Check the installation and permissions, and say how to fix what is wrong
+  doctor [--json]                  Check the installation and permissions, and say how to fix what is wrong
   reload                           Reload the config (also happens automatically on save)
   pause / resume                   Pause / resume
 
@@ -275,8 +275,9 @@ fn real_main() -> Result<()> {
             }
         }
         "doctor" => {
+            let json = args.take_flag("--json");
             args.done()?;
-            if !doctor::run(&cfg_path, explicit.is_some()) {
+            if !doctor::run(&cfg_path, explicit.is_some(), json) {
                 std::process::exit(1);
             }
         }
