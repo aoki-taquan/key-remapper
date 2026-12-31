@@ -13,6 +13,10 @@ use crate::keys::{self, Usage};
 pub trait Output {
     fn name(&self) -> String;
     fn ready(&self) -> bool;
+    /// Why the output is not ready, if the backend knows (shown by `status` and `doctor`)
+    fn problem(&self) -> Option<String> {
+        None
+    }
     /// Whether output is handled entirely by root processes (never passes through a user process).
     /// If true, it may also be used at the login window
     fn root_only(&self) -> bool {

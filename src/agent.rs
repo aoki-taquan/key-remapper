@@ -44,6 +44,7 @@ pub fn run() -> ! {
     let mut last: Option<(Option<String>, Option<String>)> = None;
     let mut tick: u64 = 0;
     let mut warned = false;
+    let mut notified = false;
 
     macos::add_timer(0.05, move || {
         tick += 1;
@@ -86,6 +87,22 @@ pub fn run() -> ! {
                     }
                 }
             }
+        }
+        // Heartbeat with our own permission state, for `status` and `doctor` (every 10 seconds)
+        if tick % 200 == 2 {
+            let mut g = client.borrow_mut();
+            if let Some((c, _)) = g.as_mut() {
+                let input_monitoring = macos::check_permissions(false, false).input_monitoring;
+                let _ = c.send(&Msg::AgentState { input_monitoring });
+            }
+        }
+        // macOS shows no dialog when it denies the virtual keyboard, so say it ourselves (once per login)
+        if !notified && crate::output::corehid::HELPER_FAILED.load(Ordering::SeqCst) {
+            notified = true;
+            runtime::exec_effect(
+                "notify",
+                "The virtual keyboard could not start, so keys are not remapped. Run `key-remapper doctor` in a terminal to see what to allow.",
+            );
         }
         // Send state changes
         let now = (macos::frontmost_bundle_id(), macos::input_source_id());
