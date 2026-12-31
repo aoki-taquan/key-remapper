@@ -169,6 +169,12 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         env!("CARGO_PKG_VERSION"),
         cfg_path.display()
     );
+    // Before anything is read: from here on this process (and the child that reads the config) cannot
+    // reach the network, whatever code ends up running in it
+    match macos::sandbox::deny_network() {
+        Ok(()) => log!("Network access is blocked for this process by the macOS sandbox"),
+        Err(e) => log!("Warning: could not block network access with the macOS sandbox: {e}"),
+    }
     let loader = user_loader(allow_uids.first().copied().filter(|u| *u != 0));
     if allow_uids.is_empty() {
         log!("Warning: no --allow-uid, so the config is read with root privileges");

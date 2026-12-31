@@ -406,6 +406,7 @@ pub fn status_json(rt: &Runtime) -> serde_json::Value {
         "output": rt.out.name(),
         "ready": rt.out.ready(),
         "problem": rt.out.problem(),
+        "network_denied": crate::macos::sandbox::network_denied(),
         "config": rt.cfg_path.display().to_string(),
         "engine": st,
         "devices": devices,
