@@ -73,6 +73,17 @@ fn init_output_passes_check() {
 }
 
 #[test]
+fn explain_simulates_without_a_daemon() {
+    let full = root().join("examples/full.toml");
+    let o = run(&["explain", "escape", "escape", "--config", full.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    // full.toml: escape twice is a tap dance to cmd+q
+    assert!(stdout(&o).contains("+left_command +q"), "{}", stdout(&o));
+    let o = run(&["explain", "no_such_key", "--config", full.to_str().unwrap()]);
+    assert!(!o.status.success() && stderr(&o).contains("unknown key"));
+}
+
+#[test]
 fn examples_pass_check() {
     // Every file in examples/, so that a new example cannot be added without being checked
     let mut n = 0;

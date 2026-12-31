@@ -58,6 +58,8 @@ While another user is at the console (fast user switching), devices are not seiz
 - The helper verifies its parent's signature (same team, identifier, hardened runtime) and refuses
   to start otherwise, so other programs cannot inject input through the virtual keyboard. The
   helper's location cannot be changed from the config.
+- `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
+  key press matched, because that would be a stream of what is being typed.
 - `status` never returns the keys being pressed (only a count). Keys are never logged (except with
   `KEY_REMAPPER_LOG=debug`).
 - The config is read with the user's privileges, not root (regular files only, up to 1 MiB, 5 s timeout).

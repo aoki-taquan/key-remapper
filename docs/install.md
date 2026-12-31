@@ -217,7 +217,7 @@ The table below is for what it cannot tell you.
 | `status` cannot connect | `sudo launchctl print system/com.a-taquan.key-remapper`, `/Library/Logs/key-remapper/daemon.log` |
 | Stays `ready=false` | corehid: if the log says `cannot create HIDVirtualDevice`, allow key-remapper under System & App Protection Override (section 4). Otherwise the `corehid:` / `corehid helper` lines in daemon.log (agent.log when `via=agent`). If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
 | `opened=false` | Input Monitoring permission. Devices reopen automatically once allowed |
-| Keys are not remapped | `key-remapper check` for config errors, `key-remapper monitor` for the key names that actually arrive |
+| Keys are not remapped | `key-remapper check` for config errors, `key-remapper explain KEYS` for what the config does with them and why, `key-remapper monitor` for the key names that actually arrive |
 | Shows `via=agent` with `ready=true` | Root cannot create the virtual device on this system. Remapping works, but not at the login window |
 | You cannot type anymore | `left_control + spacebar + escape`. If that fails, use another keyboard or SSH: `sudo launchctl bootout system/com.a-taquan.key-remapper` |
 

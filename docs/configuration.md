@@ -53,7 +53,17 @@ notification while the previous config keeps running, so experimenting is safe.
    which settings apply to each.
 
 5. Check before relying on it: `key-remapper check` validates the file, and `key-remapper status` shows what
-   is running. If you lock yourself out, press `left_control + spacebar + escape` together to quit.
+   is running. `key-remapper explain` shows what a combination does and which rule or layer decided it,
+   without typing anything:
+
+   ```
+   $ key-remapper explain caps_lock+a --app com.tinyspeck.slackmacgap
+   press   caps_lock        +right_control    [device_map: caps_lock is right_control; no binding]
+   press   a                -right_control +left_command +left_arrow    [rule "ctrl+a"]
+   ```
+
+   Keys are written like a rule's `from`; `--device NAME` types on a keyboard named in the config, and
+   `--hold 300` keeps the last key down for 300 ms (to see the hold side of a tap/hold). If you lock yourself out, press `left_control + spacebar + escape` together to quit.
 
 The examples assume a US-layout keyboard and, where input sources come up, Japanese input, because that is
 what the author uses. Nothing in the format depends on either: on another layout only the key names look

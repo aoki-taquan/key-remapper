@@ -210,7 +210,7 @@ sudo key-remapper uninstall    # launchd の登録、/Library/Application Suppor
 | `status` が接続できない | `sudo launchctl print system/com.a-taquan.key-remapper`、`/Library/Logs/key-remapper/daemon.log` |
 | `ready=false` のまま | corehid: ログに `cannot create HIDVirtualDevice` と出ているなら System & App Protection Override で key-remapper を許可する (4 章)。それ以外は daemon.log の `corehid:` / `corehid helper` の行 (`via=agent` のときは agent.log)。helper が強制終了されているならプロファイル (この Mac・証明書が含まれているか、期限) を確かめて `install --sign` し直す。vhid: Karabiner のドライバが有効か |
 | `opened=false` | 入力監視の許可。許可すると自動で開き直す |
-| キーが変換されない | `key-remapper check` で設定のエラー、`key-remapper monitor` で実際に届いているキー名 |
+| キーが変換されない | `key-remapper check` で設定のエラー、`key-remapper explain キー` で設定がそのキーをどう扱うかと理由、`key-remapper monitor` で実際に届いているキー名 |
 | `via=agent` で `ready=true` になる | root から仮想デバイスを作れない環境。動作はするが、ログイン画面では変換しない |
 | 入力できなくなった | `left_control + spacebar + escape`。それでもだめなら別のキーボードか SSH から `sudo launchctl bootout system/com.a-taquan.key-remapper` |
 
