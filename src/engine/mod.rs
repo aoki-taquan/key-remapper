@@ -1010,9 +1010,16 @@ impl Engine {
                 }
             }
             Action::Text(t) => {
+                let layout = self.cfg.settings.text_layout;
                 for c in t.chars() {
-                    if let Some((u, shift)) = keys::ascii_key(c) {
-                        let mods = if shift { vec![keys::LEFT_SHIFT] } else { vec![] };
+                    if let Some((u, m)) = keys::text_key(c, layout) {
+                        let mut mods = Vec::new();
+                        if m.shift {
+                            mods.push(keys::LEFT_SHIFT);
+                        }
+                        if m.option {
+                            mods.push(keys::LEFT_OPTION);
+                        }
                         self.tap(&Action::Keys { mods, key: Some(u) }, Mods::NONE);
                     }
                 }

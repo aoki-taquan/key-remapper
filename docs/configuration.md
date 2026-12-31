@@ -89,6 +89,7 @@ scroll_interval_ms = 50
 emergency_exit = ["left_control", "spacebar", "escape"]   # [] disables it
 ignore_products = ["My Device"]                           # also never touch these (Karabiner / key-remapper are always ignored)
 restore_on_exit = true       # standalone: undo hidutil mappings on exit
+text_layout = "us"           # us / jis: the layout macOS reads the virtual keyboard with (for "text:")
 backend = "auto"             # auto / vhid / corehid
 # virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code: vhid only
 
@@ -145,7 +146,7 @@ to = "escape"
 | `"none"` | Disable the key |
 | `"_"` | Transparent: fall through to the layer below |
 | `["a", "b"]` | Send in order (macro) |
-| `"text:Hello"` | Type a string (US-layout ASCII) |
+| `"text:Hello"` | Type a string (ASCII). It presses the keys for a US layout; if symbols come out wrong, set `text_layout = "jis"` |
 | `"layer:X"` `"toggle:X"` `"oneshot:X"` `"to:X"` | Layers |
 | `"sticky:shift"` `"caps_word"` `"leader"` | One-shot modifier / Caps Word / leader |
 | `"mouse:up"` `"scroll:down"` `"button1"` | Mouse |

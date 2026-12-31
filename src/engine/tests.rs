@@ -516,6 +516,21 @@ fn device_and_layer_conditions_on_rules() {
     assert_eq!(t.take(), "+c -c");
 }
 
+/// On a JIS layout `@` is its own key and a backslash is Option + yen
+#[test]
+fn text_follows_the_layout() {
+    let cfg = |layout: &str| format!("[settings]\ntext_layout = \"{layout}\"\n[layers.base]\nf13 = \"text:@\\\\\"\n");
+    let mut t = T::new(&cfg("us"));
+    t.tap("f13");
+    assert_eq!(t.take(), "+left_shift +2 -2 -left_shift +backslash -backslash");
+    let mut t = T::new(&cfg("jis"));
+    t.tap("f13");
+    assert_eq!(
+        t.take(),
+        "+open_bracket -open_bracket +left_option +international3 -international3 -left_option"
+    );
+}
+
 #[test]
 fn macro_text_and_effects() {
     let mut t = T::new(

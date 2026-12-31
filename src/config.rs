@@ -60,6 +60,7 @@ struct RawSettings {
     emergency_exit: Option<Vec<String>>,
     ignore_products: Option<Vec<String>>,
     restore_on_exit: Option<bool>,
+    text_layout: Option<String>,
     backend: Option<String>,
     virtual_keyboard: Option<RawVirtualKeyboard>,
 }
@@ -203,6 +204,8 @@ pub struct Settings {
     pub emergency_exit: Vec<Usage>,
     pub ignore_products: Vec<String>,
     pub restore_on_exit: bool,
+    /// The layout macOS reads the virtual keyboard with (decides which keys `text:` presses)
+    pub text_layout: keys::TextLayout,
     pub backend: BackendKind,
     pub virtual_keyboard: (u64, u64, u64),
 }
@@ -900,6 +903,11 @@ pub fn parse(text: &str) -> Result<Config> {
             v
         },
         restore_on_exit: rs.restore_on_exit.unwrap_or(true),
+        text_layout: match rs.text_layout.as_deref().unwrap_or("us") {
+            "us" | "ansi" => keys::TextLayout::Us,
+            "jis" => keys::TextLayout::Jis,
+            l => bail!("settings.text_layout: unknown value: {l} (us / jis)"),
+        },
         backend: match rs.backend.as_deref().unwrap_or("auto") {
             "auto" => BackendKind::Auto,
             "vhid" | "karabiner" => BackendKind::Vhid,

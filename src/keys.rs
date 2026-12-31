@@ -447,6 +447,81 @@ pub fn implicit_flags(vk: u16) -> u64 {
     }
 }
 
+/// Which layout macOS reads the virtual keyboard with, for `text:` (settings.text_layout)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextLayout {
+    #[default]
+    Us,
+    Jis,
+}
+
+/// Modifiers to hold while typing a character
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TextMods {
+    pub shift: bool,
+    pub option: bool,
+}
+
+/// The key and modifiers that type one character on the given layout
+pub fn text_key(c: char, layout: TextLayout) -> Option<(Usage, TextMods)> {
+    let plain = |id| Some((Usage::kb(id), TextMods::default()));
+    let shift = |id| {
+        Some((
+            Usage::kb(id),
+            TextMods {
+                shift: true,
+                option: false,
+            },
+        ))
+    };
+    if layout == TextLayout::Jis {
+        // The keys of a JIS keyboard that differ from US. Everything else falls through to the US table
+        match c {
+            '"' => return shift(0x1F),
+            '&' => return shift(0x23),
+            '\'' => return shift(0x24),
+            '(' => return shift(0x25),
+            ')' => return shift(0x26),
+            '=' => return shift(0x2D),
+            '^' => return plain(0x2E),
+            '~' => return shift(0x2E),
+            '@' => return plain(0x2F),
+            '`' => return shift(0x2F),
+            '[' => return plain(0x30),
+            '{' => return shift(0x30),
+            ']' => return plain(0x31),
+            '}' => return shift(0x31),
+            '+' => return shift(0x33),
+            ':' => return plain(0x34),
+            '*' => return shift(0x34),
+            // The key left of right Shift ("ro")
+            '_' => return shift(0x87),
+            // The yen key, left of Delete. With Option it types a backslash whatever the "yen key" preference says
+            '¥' => return plain(0x89),
+            '|' => return shift(0x89),
+            '\\' => {
+                return Some((
+                    Usage::kb(0x89),
+                    TextMods {
+                        shift: false,
+                        option: true,
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+    ascii_key(c).map(|(u, s)| {
+        (
+            u,
+            TextMods {
+                shift: s,
+                option: false,
+            },
+        )
+    })
+}
+
 /// The key, and whether Shift is needed, to type one ASCII character on a US layout.
 pub fn ascii_key(c: char) -> Option<(Usage, bool)> {
     let lower = |id| Some((Usage::kb(id), false));
@@ -524,6 +599,70 @@ mod tests {
         assert_eq!(LEFT_OPTION.mod_class(), Mods::OPT);
         assert_eq!(RIGHT_SHIFT.modifier_bit(), 0x20);
         assert_eq!(LEFT_COMMAND.vk(), Some(55));
+    }
+
+    #[test]
+    fn jis_text() {
+        let key = |c| text_key(c, TextLayout::Jis).unwrap();
+        // Letters, digits and what sits in the same place on both layouts
+        for c in "azAZ059,<.>/?!#$% \n".chars() {
+            assert_eq!(text_key(c, TextLayout::Jis), text_key(c, TextLayout::Us), "{c:?}");
+        }
+        // Where JIS differs from US
+        assert_eq!(
+            key('"'),
+            (
+                Usage::kb(0x1F),
+                TextMods {
+                    shift: true,
+                    option: false
+                }
+            )
+        );
+        assert_eq!(key('@'), (Usage::kb(0x2F), TextMods::default()));
+        assert_eq!(
+            key('='),
+            (
+                Usage::kb(0x2D),
+                TextMods {
+                    shift: true,
+                    option: false
+                }
+            )
+        );
+        assert_eq!(
+            key('_'),
+            (
+                Usage::kb(0x87),
+                TextMods {
+                    shift: true,
+                    option: false
+                }
+            )
+        );
+        assert_eq!(
+            key('\\'),
+            (
+                Usage::kb(0x89),
+                TextMods {
+                    shift: false,
+                    option: true
+                }
+            )
+        );
+        // Every printable ASCII character can be typed on both
+        for c in ' '..='~' {
+            assert!(text_key(c, TextLayout::Us).is_some(), "us {c:?}");
+            assert!(text_key(c, TextLayout::Jis).is_some(), "jis {c:?}");
+        }
+        // No two characters share a key and modifiers
+        let mut seen = std::collections::HashMap::new();
+        for c in ' '..='~' {
+            if let Some(other) = seen.insert(key(c), c) {
+                panic!("{c:?} and {other:?} are typed the same way");
+            }
+        }
+        assert_eq!(text_key('あ', TextLayout::Jis), None);
     }
 
     #[test]
