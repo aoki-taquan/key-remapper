@@ -77,7 +77,9 @@ there) and needs Input Monitoring and Accessibility for that path.
 corehid needs one more permission, and macOS shows no dialog for it. On macOS 27.3 and later, open
 System Settings > Privacy & Security > **System & App Protection Override**, click "+", add
 `/Library/Application Support/key-remapper/key-remapper-vhid.app`, and choose
-"Control Your Entire Mac and All Apps" (choosing individual apps is not enough). This is the helper
+"Control Your Entire Mac and All Apps" (choosing individual apps is not enough). Instead of finding the
+folder in the file dialog, you can run `open -R "/Library/Application Support/key-remapper/key-remapper-vhid.app"`
+and drag the app Finder shows into the list. This is the helper
 that owns the virtual keyboard, not key-remapper itself: the program that reads your keys does not
 get this permission. macOS checks it when the helper creates the virtual keyboard, and the helper
 tries again by itself within half a minute of being allowed; without it `status` stays at `ready=false` and the log says

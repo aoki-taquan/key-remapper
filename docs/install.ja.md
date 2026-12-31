@@ -77,6 +77,8 @@ corehid にはもう一つ許可が要り、こちらは macOS がダイアロ�
 システム設定 > プライバシーとセキュリティ > **System & App Protection Override** の「+」から
 `/Library/Application Support/key-remapper/key-remapper-vhid.app` を追加し、
 「Control Your Entire Mac and All Apps」を選ぶ (アプリを個別に選ぶ方式では足りない)。
+ファイル選択画面でフォルダをたどる代わりに、`open -R "/Library/Application Support/key-remapper/key-remapper-vhid.app"`
+を実行して、Finder に出たアプリを一覧にドラッグしてもよい。
 追加するのは仮想キーボードを持つ helper で、key-remapper 本体ではない。キー入力を読むプログラムには
 この許可を与えない。helper が仮想キーボードを作るときに macOS がこの許可を確かめ、許可すると
 helper は 30 秒以内に自分でやり直す。無いと `status` は `ready=false` のままで、
