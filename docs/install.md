@@ -83,8 +83,12 @@ when the helper creates the virtual keyboard; without it `status` stays at `read
 release and your own `--sign` with a certificate of another kind means granting it (and Input Monitoring) again.
 
 ```sh
+key-remapper doctor    # checks all of this, and says what to do about each problem
 key-remapper status
 ```
+
+`doctor` exits with 1 when something is broken. When the virtual keyboard cannot start, the agent also shows
+a notification once per login, because macOS itself stays silent.
 
 | Field | Expected |
 |---|---|
@@ -203,6 +207,10 @@ The config (`~/.config/key-remapper/`) and logs (`/Library/Logs/key-remapper/`,
 `~/Library/Logs/key-remapper/`) are kept, as is the standalone state in `~/Library/Application Support/key-remapper/`. Remove the entry from Input Monitoring by hand.
 
 ## Troubleshooting
+
+Start with `key-remapper doctor`: it checks whether the daemon and the agent are running, the signatures,
+the permissions, the virtual keyboard, the config and the keyboards, and prints the fix for each problem.
+The table below is for what it cannot tell you.
 
 | Symptom | What to check |
 |---|---|

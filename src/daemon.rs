@@ -22,6 +22,10 @@ use crate::runtime::{self, Runtime};
 static USER_PRESENT: AtomicBool = AtomicBool::new(true);
 /// Last frontmost app and input source received from the agent (restored when the user returns)
 static LAST_CONTEXT: Mutex<Option<Context>> = Mutex::new(None);
+/// When the agent last reported, and whether it has Input Monitoring
+static AGENT_STATE: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+/// The agent reports every 10 seconds; after this long without a report it counts as gone
+const AGENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
 
 fn set_user_present(rt: &mut Runtime, present: bool) {
     USER_PRESENT.store(present, Ordering::SeqCst);
@@ -347,12 +351,21 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
                 rt.engine.set_context(ctx);
             }
         }
-        Msg::Status => server.send(
-            id,
-            &Msg::StatusReply {
-                status: runtime::status_json(rt),
-            },
-        ),
+        Msg::AgentState { input_monitoring } => {
+            *AGENT_STATE.lock().unwrap() = Some((std::time::Instant::now(), input_monitoring));
+        }
+        Msg::Status => {
+            let mut status = runtime::status_json(rt);
+            let agent = AGENT_STATE
+                .lock()
+                .unwrap()
+                .filter(|(at, _)| at.elapsed() < AGENT_TIMEOUT);
+            status["agent"] = serde_json::json!({
+                "connected": agent.is_some(),
+                "input_monitoring": agent.map(|(_, im)| im),
+            });
+            server.send(id, &Msg::StatusReply { status })
+        }
         Msg::Reload => {
             rt.request_reload();
             server.send(

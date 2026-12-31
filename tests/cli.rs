@@ -44,6 +44,20 @@ fn version_and_help() {
     assert!(stdout(&run(&[])).contains("install"));
 }
 
+/// Whatever is or is not running on this machine, a config that does not load is a failure of its own
+#[test]
+fn doctor_reports_a_broken_config() {
+    let d = std::env::temp_dir().join(format!("krm-doctor-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let bad = d.join("bad.toml");
+    std::fs::write(&bad, "[layers.base]\na = \"no_such_key\"\n").unwrap();
+    let o = run(&["doctor", "--config", bad.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    let out = stdout(&o);
+    assert!(out.contains("[FAIL] config: ") && out.contains("bad.toml"), "{out}");
+    std::fs::remove_dir_all(&d).ok();
+}
+
 #[test]
 fn examples_pass_check() {
     // Every file in examples/, so that a new example cannot be added without being checked

@@ -111,6 +111,7 @@ check / devices / monitor / keys      設定の検証、デバイス一覧、押
 import-karabiner [PATH] [--profile NAME]
                                       karabiner.json を変換 (既定 ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      動作中のものを操作
+doctor                                インストールと許可を調べ、直し方を示す
 install [--sign [--identity X] [--profile P]] [--standalone] [--config PATH] [--print]
                                       launchd に登録 (--sign は署名してから。--print は plist を表示するだけ)
 uninstall / restart / version / help

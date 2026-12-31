@@ -3,6 +3,7 @@
 mod agent;
 mod config;
 mod daemon;
+mod doctor;
 mod engine;
 mod import;
 mod install;
@@ -64,6 +65,7 @@ Configuration:
 
 Control the running instance:
   status                           Show state (layers, variables, devices)
+  doctor                           Check the installation and permissions, and say how to fix what is wrong
   reload                           Reload the config (also happens automatically on save)
   pause / resume                   Pause / resume
 
@@ -234,6 +236,12 @@ fn real_main() -> Result<()> {
                 other => println!("{other:?}"),
             }
         }
+        "doctor" => {
+            args.done()?;
+            if !doctor::run(&cfg_path, explicit.is_some()) {
+                std::process::exit(1);
+            }
+        }
         "reload" | "pause" | "resume" => {
             let msg = match cmd.as_str() {
                 "reload" => ipc::Msg::Reload,
@@ -321,6 +329,9 @@ fn print_status(s: &serde_json::Value) {
         g("output").as_str().unwrap_or("?"),
         g("ready")
     );
+    if g("ready") != true {
+        println!("         not ready: keys are not being remapped. Run `key-remapper doctor`");
+    }
     println!("config:  {}", g("config").as_str().unwrap_or("?"));
     let e = g("engine");
     println!("paused:  {}", e.get("paused").cloned().unwrap_or_default());

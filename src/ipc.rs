@@ -41,6 +41,10 @@ pub enum Msg {
         kind: String,
         arg: String,
     },
+    /// agent → daemon, every few seconds: the agent is alive, and what it sees of its own permissions
+    AgentState {
+        input_monitoring: bool,
+    },
     Status,
     StatusReply {
         status: serde_json::Value,

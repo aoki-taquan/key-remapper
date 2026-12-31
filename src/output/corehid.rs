@@ -95,6 +95,17 @@ struct Shared {
     resync: AtomicBool,
     /// Connected to a helper launched directly by the daemon (root)
     direct: AtomicBool,
+    /// The helper's last "error ..." line while there is no virtual keyboard
+    last_error: Mutex<Option<String>>,
+}
+
+/// Set on the agent side when the helper it launched could not start the virtual keyboard
+pub static HELPER_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// The text of a helper status line if it reports an error
+fn error_text(line: &str) -> Option<String> {
+    let t = line.trim().strip_prefix("error ")?;
+    Some(t.chars().filter(|c| !c.is_control()).take(400).collect())
 }
 
 impl Shared {
@@ -135,14 +146,26 @@ impl Shared {
         match line.trim() {
             "ready keyboard" => {
                 self.keyboard_ready.store(true, Ordering::SeqCst);
+                *self.last_error.lock().unwrap() = None;
                 self.resync.store(true, Ordering::SeqCst);
                 crate::log!("corehid: virtual keyboard is ready");
             }
             "ready pointing" => self.pointing_ready.store(true, Ordering::SeqCst),
             other => {
+                self.note_error(other);
                 let t: String = other.chars().filter(|c| !c.is_control()).take(200).collect();
                 crate::log!("corehid helper: {t}")
             }
+        }
+    }
+
+    /// Keep an error line for `status` / `doctor`, unless a virtual keyboard is working (the direct launch is
+    /// retried in the background while the relay is in use, and its failure is not a problem then)
+    fn note_error(&self, line: &str) {
+        if let Some(e) = error_text(line)
+            && !self.keyboard_ready.load(Ordering::SeqCst)
+        {
+            *self.last_error.lock().unwrap() = Some(e);
         }
     }
 }
@@ -312,9 +335,12 @@ fn direct_once(sh: &Shared, helper: &Path, vid: u32, pid: u32, verbose: bool) ->
                 );
                 sh.on_line(&line);
                 my_gen = Some(g_id);
-            } else if verbose {
-                let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
-                crate::log!("corehid helper (direct): {t}");
+            } else {
+                sh.note_error(&line);
+                if verbose {
+                    let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+                    crate::log!("corehid helper (direct): {t}");
+                }
             }
             continue;
         }
@@ -350,6 +376,13 @@ impl Output for CoreHid {
 
     fn ready(&self) -> bool {
         self.shared.keyboard_ready.load(Ordering::SeqCst)
+    }
+
+    fn problem(&self) -> Option<String> {
+        if self.ready() {
+            return None;
+        }
+        self.shared.last_error.lock().unwrap().clone()
     }
 
     fn root_only(&self) -> bool {
@@ -479,6 +512,13 @@ fn relay_once(path: &Path, helper: Option<&Path>) -> std::io::Result<bool> {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let t: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
             crate::log!("corehid helper: {t}");
+            match line.trim() {
+                "ready keyboard" => HELPER_FAILED.store(false, Ordering::SeqCst),
+                l if l.starts_with("error ") && !l.starts_with("error dispatch") => {
+                    HELPER_FAILED.store(true, Ordering::SeqCst)
+                }
+                _ => {}
+            }
             if sock_w.write_all(format!("{line}\n").as_bytes()).is_err() {
                 break;
             }
@@ -600,5 +640,57 @@ mod tests {
             assert!(matches!(r, Ok(false)), "relay accepted while running directly: {r:?}");
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A helper that cannot create the virtual keyboard: its error is kept for `status` / `doctor`,
+    /// and cleared once a helper does come up
+    #[test]
+    fn helper_error_is_reported_until_ready() {
+        let dir = std::env::temp_dir().join(format!("krm-denied-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let helper = dir.join("fake-helper.sh");
+        let flag = dir.join("allowed");
+        // Fails like the real helper until the flag file exists
+        std::fs::write(
+            &helper,
+            format!(
+                "#!/bin/sh\nif [ -e '{}' ]; then echo 'ready keyboard'; cat > /dev/null; else echo 'error cannot create HIDVirtualDevice (keyboard). Allow it'; exit 1; fi\n",
+                flag.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let out = CoreHid::start_at(&dir.join("relay.sock"), helper, 0x05ac, 0x024f, vec![]).unwrap();
+        let mut problem = None;
+        for _ in 0..40 {
+            problem = out.problem();
+            if problem.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!out.ready());
+        let problem = problem.expect("the helper's error was not kept");
+        assert!(problem.starts_with("cannot create HIDVirtualDevice"), "{problem}");
+
+        // Permission granted: the next launch (retried after 2 seconds) succeeds and the error goes away
+        std::fs::write(&flag, "").unwrap();
+        for _ in 0..100 {
+            if out.ready() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(out.ready(), "did not recover");
+        assert_eq!(out.problem(), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn error_lines() {
+        assert_eq!(error_text("error cannot do it\n").as_deref(), Some("cannot do it"));
+        assert_eq!(error_text("ready keyboard"), None);
+        assert_eq!(error_text("errors are fine"), None);
     }
 }

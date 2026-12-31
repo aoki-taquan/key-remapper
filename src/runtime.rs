@@ -391,6 +391,7 @@ pub fn status_json(rt: &Runtime) -> serde_json::Value {
         "version": env!("CARGO_PKG_VERSION"),
         "output": rt.out.name(),
         "ready": rt.out.ready(),
+        "problem": rt.out.problem(),
         "config": rt.cfg_path.display().to_string(),
         "engine": st,
         "devices": devices,
