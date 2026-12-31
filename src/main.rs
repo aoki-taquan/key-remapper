@@ -5,6 +5,7 @@ mod config;
 mod daemon;
 mod doctor;
 mod engine;
+mod explain;
 mod import;
 mod init;
 mod install;
@@ -61,6 +62,9 @@ Configuration:
   devices   [--config PATH]        List connected devices and the settings that apply to each
   monitor                          Print the names of keys as you press them (for writing configs)
   keys                             List available key names
+  explain KEYS... [--app ID] [--device NAME] [--input-source ID] [--hold MS] [--config PATH]
+                                   Show what keys do under the config and why, without typing them
+                                   (`explain ctrl+a --app com.google.Chrome`; --hold 300 keeps the key down)
   init                             Write a starting config for the keyboards connected now to stdout
   import-karabiner [PATH] [--profile NAME]
                                    Convert karabiner.json and write it to stdout
@@ -220,6 +224,21 @@ fn real_main() -> Result<()> {
                 println!("{:<32} {:#06x}:{:#06x}{alias}", k.name, k.usage.page, k.usage.id);
             }
             println!("\nModifier shorthands: cmd ctrl opt(alt) shift fn  (use right_cmd etc. for the right-hand side)");
+        }
+        "explain" => {
+            let opts = explain::Opts {
+                app: args.take_value(&["--app"])?,
+                input_source: args.take_value(&["--input-source"])?,
+                device: args.take_value(&["--device"])?,
+                hold_ms: match args.take_value(&["--hold"])? {
+                    Some(v) => v
+                        .parse()
+                        .map_err(|_| anyhow::anyhow!("--hold takes milliseconds: {v}"))?,
+                    None => 20,
+                },
+            };
+            let steps = args.positional(32)?;
+            print!("{}", explain::run(config::load(&cfg_path)?, &steps, &opts)?);
         }
         "init" => {
             args.done()?;

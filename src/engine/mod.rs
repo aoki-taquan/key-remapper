@@ -161,6 +161,9 @@ pub struct Engine {
     count: HashMap<Usage, i32>,
     suppressed: HashMap<Usage, i32>,
     emitted: BTreeSet<Usage>,
+    /// Why each key did what it did, for `key-remapper explain`. Off (None) in the daemon:
+    /// it would be a record of the keys being typed
+    trace: Option<Vec<String>>,
 
     // Layers and variables
     momentary: Vec<(usize, u64)>,
@@ -205,6 +208,7 @@ impl Engine {
             count: HashMap::new(),
             suppressed: HashMap::new(),
             emitted: BTreeSet::new(),
+            trace: None,
             momentary: Vec::new(),
             toggled: Vec::new(),
             oneshot_layer: None,
@@ -388,6 +392,22 @@ impl Engine {
         }
     }
 
+    /// Start recording why keys do what they do (see `take_trace`)
+    pub fn enable_trace(&mut self) {
+        self.trace = Some(Vec::new());
+    }
+
+    /// The reasons recorded since the last call
+    pub fn take_trace(&mut self) -> Vec<String> {
+        self.trace.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn note(&mut self, text: impl FnOnce() -> String) {
+        if let Some(t) = &mut self.trace {
+            t.push(text());
+        }
+    }
+
     pub fn handle(&mut self, ev: In, now: u64) -> Vec<Out> {
         self.now = now;
         let ev = match ev {
@@ -403,9 +423,13 @@ impl Engine {
                 } else {
                     self.raw_down.remove(&(dev, usage));
                 }
+                let mapped = self.map_usage(dev, usage);
+                if down && mapped != usage {
+                    self.note(|| format!("device_map: {} is {}", usage.name(), mapped.name()));
+                }
                 In::Key {
                     dev,
-                    usage: self.map_usage(dev, usage),
+                    usage: mapped,
                     down,
                 }
             }
@@ -765,7 +789,10 @@ impl Engine {
                 && self.cond_ok(&r.when, key.0, true)
         });
         let (action, suppress) = match rule {
-            Some(r) => (r.action.clone(), r.mandatory),
+            Some(r) => {
+                self.note(|| format!("rule \"{}\"", r.description));
+                (r.action.clone(), r.mandatory)
+            }
             None => {
                 // 2. Combos
                 if allow_combo {
@@ -778,6 +805,7 @@ impl Engine {
                         .collect();
                     if !cands.is_empty() {
                         let term = cands.iter().map(|c| cfg.combos[*c].term_ms).max().unwrap_or(0);
+                        self.note(|| format!("part of a combo: waiting up to {term} ms for the other keys"));
                         self.pending = Some(Pending::Combo {
                             first: key,
                             t0: self.now,
@@ -788,6 +816,13 @@ impl Engine {
                     }
                 }
                 // 3. Layers
+                if self.trace.is_some() {
+                    let from = self.lookup_layer(key);
+                    self.note(|| match from {
+                        Some(name) => format!("layer {name}"),
+                        None => "no binding".into(),
+                    });
+                }
                 (self.lookup(key), Mods::NONE)
             }
         };
@@ -801,6 +836,7 @@ impl Engine {
                     self.bind(key, &th.tap, suppress);
                     return;
                 }
+                self.note(|| "tap or hold: decided by what happens next".into());
                 self.pending = Some(Pending::TapHold {
                     key,
                     th: (**th).clone(),
@@ -1238,6 +1274,20 @@ impl Engine {
             }
         }
         Action::key(key.1)
+    }
+
+    /// The name of the layer `lookup` takes this key's action from (None if no layer binds it)
+    fn lookup_layer(&self, key: PKey) -> Option<String> {
+        for i in self.layer_order(key.0) {
+            let l = &self.cfg.layers[i];
+            match l.bindings.get(&key.1) {
+                Some(Action::Transparent) => continue,
+                Some(_) => return Some(l.name.clone()),
+                None if l.opaque && i != 0 => return Some(format!("{} (disables keys it does not list)", l.name)),
+                None => continue,
+            }
+        }
+        None
     }
 
     fn cond_ok(&self, c: &Cond, dev: DevId, check_layers: bool) -> bool {

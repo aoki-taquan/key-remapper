@@ -51,6 +51,17 @@
 4. キーボードごとの設定には、`key-remapper devices` で接続中のキーボードと ID、それぞれに当たる設定を確認する。
 
 5. 使う前に確かめる: `key-remapper check` で検証し、`key-remapper status` で動いている状態を見る。
+   `key-remapper explain` は、キーの組み合わせがどう動くかと、どの rule やレイヤーがそれを決めたかを、
+   打鍵せずに表示する:
+
+   ```
+   $ key-remapper explain caps_lock+a --app com.tinyspeck.slackmacgap
+   press   caps_lock        +right_control    [device_map: caps_lock is right_control; no binding]
+   press   a                -right_control +left_command +left_arrow    [rule "ctrl+a"]
+   ```
+
+   キーは rule の `from` と同じ書き方。`--device NAME` で設定に書いたキーボードで打ったことにし、
+   `--hold 300` で最後のキーを 300 ms 押し続ける (tap/hold の hold 側を見るとき)。
    操作不能になったら `left_control + spacebar + escape` の同時押しで終了する。
 
 例は US 配列のキーボードと、入力ソースが出てくるところでは日本語入力を前提にしている (作者の環境がそうなので)。
