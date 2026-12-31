@@ -167,6 +167,28 @@ if CommandLine.arguments.contains("--probe") {
 
 signal(SIGPIPE, SIG_IGN)
 
+// This process is allowed to control the Mac and is handed every keystroke: fence it off from the network
+// (the same profile as the daemon, src/macos/sandbox.rs). Unix sockets keep working, which is all it uses
+@_silgen_name("sandbox_init")
+func sandboxInit(_ profile: UnsafePointer<CChar>, _ flags: UInt64,
+                 _ error: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32
+let sandboxProfile = """
+(version 1)
+(allow default)
+(deny network*)
+(allow network* (local unix-socket))
+(allow network* (remote unix-socket))
+(deny network-outbound (literal "/private/var/run/mDNSResponder"))
+(deny mach-lookup (global-name "com.apple.dnssd.service"))
+
+"""
+var sandboxError: UnsafeMutablePointer<CChar>?
+if sandboxInit(sandboxProfile, 0, &sandboxError) == 0 {
+    log("network access is blocked by the macOS sandbox")
+} else {
+    log("warning: could not block network access with the macOS sandbox: \(sandboxError.map { String(cString: $0) } ?? "?")")
+}
+
 // How long to stay before exiting after a failure. launchd starts us again, so this is the retry interval:
 // once the permission is granted in System Settings, the virtual keyboard comes up by itself
 let retryAfter = Duration.seconds(15)

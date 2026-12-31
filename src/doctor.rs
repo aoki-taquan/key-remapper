@@ -362,6 +362,27 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
         out.push(check(Level::Ok, "keyboards", format!("{} seized", seize.len())));
     }
 
+    // A daemon older than this command does not report it; standalone mode does not fence itself
+    // (it runs as the user, next to everything else the user runs)
+    if !standalone {
+        match s.get("network_denied").and_then(Value::as_bool) {
+            Some(true) => out.push(check(
+                Level::Ok,
+                "network",
+                "blocked for the daemon by the macOS sandbox",
+            )),
+            Some(false) => out.push(
+                check(
+                    Level::Warn,
+                    "network",
+                    "the daemon could not fence itself off from the network (it still never uses it)",
+                )
+                .fix("The reason is in /Library/Logs/key-remapper/daemon.log (sudo)"),
+            ),
+            None => {}
+        }
+    }
+
     if s.pointer("/engine/paused").and_then(Value::as_bool) == Some(true) {
         out.push(
             check(
@@ -469,6 +490,7 @@ mod tests {
                 "output": "corehid (keyboard_ready=true pointing_ready=true)",
                 "ready": true,
                 "problem": null,
+                "network_denied": true,
                 "config": "/x/config.toml",
                 "agent": { "connected": true, "input_monitoring": true },
                 "engine": { "paused": false },
@@ -599,6 +621,22 @@ mod tests {
         let r = report_json(&diagnose(&f));
         assert_eq!(r["ok"], true);
         assert!(r["checks"].as_array().unwrap().iter().any(|c| c["level"] == "warn"));
+    }
+
+    #[test]
+    fn network_fence() {
+        assert_eq!(level_of(&diagnose(&healthy()), "network"), Level::Ok);
+        let mut f = healthy();
+        set(&mut f, "/network_denied", json!(false));
+        assert_eq!(level_of(&diagnose(&f), "network"), Level::Warn);
+        // An older daemon says nothing about it: no finding either way
+        f.status
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("network_denied");
+        assert!(diagnose(&f).iter().all(|c| c.title != "network"));
     }
 
     #[test]

@@ -331,6 +331,20 @@ fn real_main() -> Result<()> {
             };
             install::user_file(op, std::path::Path::new(path))?;
         }
+        // For the tests: apply the daemon's network fence, then try to connect to the given address.
+        // Prints "connected" or "refused: ..." (exit status 0 either way: the answer is the output)
+        "__net-check" => {
+            let sandboxed = args.take_flag("--sandbox");
+            let addr = args.positional(1)?.pop().unwrap_or_default();
+            if sandboxed {
+                macos::sandbox::deny_network().map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            let addr: std::net::SocketAddr = addr.parse()?;
+            match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3)) {
+                Ok(_) => println!("connected"),
+                Err(e) => println!("refused: {e}"),
+            }
+        }
         "__read-config" => {
             let path = args.rest.first().map(PathBuf::from).unwrap_or(cfg_path);
             print!("{}", config::read_config_text(&path)?);

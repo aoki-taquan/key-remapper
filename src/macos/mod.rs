@@ -4,6 +4,7 @@ pub mod codesign;
 pub mod devices;
 pub mod ffi;
 pub mod hid;
+pub mod sandbox;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

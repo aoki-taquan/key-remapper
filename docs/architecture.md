@@ -64,6 +64,11 @@ While another user is at the console (fast user switching), devices are not seiz
   its own signature, on a socket only root can open. Other programs cannot inject input through the
   virtual keyboard or read what is sent to it. The
   helper's location cannot be changed from the config.
+- The daemon and the helper fence themselves off from the network with the macOS sandbox as they start:
+  no internet socket, no name resolution, for them and their children. Unix sockets keep working. "No
+  network access" is then enforced by macOS and not only promised by the code. It is a fence against
+  sending keystrokes out, not a full sandbox (files and processes stay reachable to root as before).
+  `doctor` reports whether it is in place.
 - `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
   key press matched, because that would be a stream of what is being typed.
 - `status` never returns the keys being pressed (only a count). Keys are never logged (except with

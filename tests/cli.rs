@@ -107,6 +107,19 @@ fn include_resolves_tilde_from_home() {
     std::fs::remove_dir_all(&d).ok();
 }
 
+/// The fence the daemon puts around itself: after it, not even the loopback interface can be reached,
+/// while a Unix socket still can (the daemon lives on those)
+#[test]
+fn sandbox_denies_the_network_but_not_unix_sockets() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let o = run(&["__net-check", &addr]);
+    assert_eq!(stdout(&o).trim(), "connected", "{}", stderr(&o));
+    let o = run(&["__net-check", "--sandbox", &addr]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).starts_with("refused"), "{}", stdout(&o));
+}
+
 /// A warning does not make `check` fail: the config works
 #[test]
 fn check_warns_about_dead_parts() {
