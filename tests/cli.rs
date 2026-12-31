@@ -102,6 +102,23 @@ fn completion_scripts_parse() {
     assert!(!run(&["completions"]).status.success());
 }
 
+/// A warning does not make `check` fail: the config works
+#[test]
+fn check_warns_about_dead_parts() {
+    let d = std::env::temp_dir().join(format!("krm-lint-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("config.toml");
+    std::fs::write(&f, "[layers.nav]\nh = \"left_arrow\"\n").unwrap();
+    let o = run(&["check", "--config", f.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("warning: layer \"nav\" is never used"),
+        "{}",
+        stdout(&o)
+    );
+    std::fs::remove_dir_all(&d).ok();
+}
+
 #[test]
 fn examples_pass_check() {
     // Every file in examples/, so that a new example cannot be added without being checked
