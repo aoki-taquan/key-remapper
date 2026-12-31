@@ -120,7 +120,6 @@ init                                  print a starting config that names the key
 import-karabiner [PATH] [--profile NAME]
                                       convert karabiner.json (default ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      control the running instance (status --json for scripts)
-completions zsh|bash|fish             print a shell completion script
 doctor                                check the installation and permissions; says how to fix what is wrong
 install [--sign [--identity X] [--profile P]] [--standalone] [--config PATH] [--print]
                                       register with launchd (--sign signs first; --print only prints the plists)
