@@ -58,6 +58,20 @@ fn doctor_reports_a_broken_config() {
     std::fs::remove_dir_all(&d).ok();
 }
 
+/// Whatever is connected to this machine, what `init` prints is a config that loads
+#[test]
+fn init_output_passes_check() {
+    let o = run(&["init"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let d = std::env::temp_dir().join(format!("krm-init-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("config.toml");
+    std::fs::write(&p, stdout(&o)).unwrap();
+    let c = run(&["check", "--config", p.to_str().unwrap()]);
+    assert!(c.status.success(), "{}\n{}", stderr(&c), stdout(&o));
+    std::fs::remove_dir_all(&d).ok();
+}
+
 #[test]
 fn examples_pass_check() {
     // Every file in examples/, so that a new example cannot be added without being checked

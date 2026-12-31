@@ -26,6 +26,14 @@
    cp examples/minimal.toml ~/.config/key-remapper/config.toml   # Release では share/key-remapper/examples/
    ```
 
+   または `key-remapper init` に、この Mac 用のものを書かせる。いま接続中のキーボードとマウスに名前を付け
+   (ID を自分で調べなくてよい)、よくある変更をコメントアウトした行で示す。コメントを外すまで何も変換しない。
+   標準出力に書くだけで、自分ではファイルを上書きしない:
+
+   ```sh
+   key-remapper init > ~/.config/key-remapper/config.toml
+   ```
+
 2. 変えたいキーの名前を調べる。`key-remapper monitor` は押したキーの名前を表示し、`key-remapper keys` は
    全部を一覧する。名前は US 配列での位置を表す (`L` の右のキーは、刻印が何であっても `semicolon`)。
    Karabiner-Elements の `key_code` と同じ。

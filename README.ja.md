@@ -108,6 +108,7 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 
 ```
 check / devices / monitor / keys      設定の検証、デバイス一覧、押したキーの名前、キー名一覧
+init                                  接続中のキーボードに名前を付けた、設定のひな形を出力
 import-karabiner [PATH] [--profile NAME]
                                       karabiner.json を変換 (既定 ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      動作中のものを操作

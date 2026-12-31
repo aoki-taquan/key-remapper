@@ -27,6 +27,14 @@ notification while the previous config keeps running, so experimenting is safe.
    cp examples/minimal.toml ~/.config/key-remapper/config.toml   # in a release: share/key-remapper/examples/
    ```
 
+   Or let `key-remapper init` write one for this Mac. It names the keyboards and mice connected right now
+   (so you need not look up their IDs) and shows the common changes as commented-out lines; nothing is
+   remapped until you uncomment one. It prints to stdout and never overwrites a file by itself:
+
+   ```sh
+   key-remapper init > ~/.config/key-remapper/config.toml
+   ```
+
 2. Find the names of the keys you want to change. `key-remapper monitor` prints each key as you press it;
    `key-remapper keys` lists them all. Names are positions on a US keyboard (the key right of `L` is
    `semicolon` whatever is printed on it), the same as Karabiner-Elements' `key_code`.
