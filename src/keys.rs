@@ -475,7 +475,10 @@ pub fn text_key(c: char, layout: TextLayout) -> Option<(Usage, TextMods)> {
         ))
     };
     if layout == TextLayout::Jis {
-        // The keys of a JIS keyboard that differ from US. Everything else falls through to the US table
+        // The keys of a JIS keyboard that differ from US. Everything else falls through to the US table.
+        // Checked against macOS itself: every printable ASCII character and the yen sign, translated with
+        // UCKeyTranslate from this table's keys under the ABC layout with a JIS keyboard type, gives the
+        // character back (and the US table does under an ANSI keyboard type)
         match c {
             '"' => return shift(0x1F),
             '&' => return shift(0x23),

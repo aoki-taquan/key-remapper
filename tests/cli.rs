@@ -98,6 +98,25 @@ fn completion_scripts_parse() {
         }
         std::fs::remove_dir_all(&d).ok();
     }
+    // The bash macOS ships is 3.2: the function must run there, not only parse
+    let d = std::env::temp_dir().join(format!("krm-comp-run-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("kr.bash");
+    std::fs::write(&f, stdout(&run(&["completions", "bash"]))).unwrap();
+    let script = format!(
+        "source '{}'; COMP_WORDS=(key-remapper explain ctrl+caps); COMP_CWORD=2; _key_remapper; echo \"${{COMPREPLY[*]}}\"",
+        f.display()
+    );
+    if let Ok(r) = std::process::Command::new("/bin/bash").arg("-c").arg(&script).output() {
+        assert_eq!(
+            String::from_utf8_lossy(&r.stdout).trim(),
+            "ctrl+caps_lock",
+            "{}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        assert!(r.stderr.is_empty(), "{}", String::from_utf8_lossy(&r.stderr));
+    }
+    std::fs::remove_dir_all(&d).ok();
     assert!(!run(&["completions", "powershell"]).status.success());
     assert!(!run(&["completions"]).status.success());
 }
