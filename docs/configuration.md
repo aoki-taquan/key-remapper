@@ -53,7 +53,9 @@ notification while the previous config keeps running, so experimenting is safe.
    which settings apply to each.
 
 5. Check before relying on it: `key-remapper check` validates the file, and `key-remapper status` shows what
-   is running. `key-remapper explain` shows what a combination does and which rule or layer decided it,
+   is running. `check` also warns about parts that load but can never take effect: a rule that an
+   earlier rule always beats, a layer nothing switches to, a device name nothing uses.
+   `key-remapper explain` shows what a combination does and which rule or layer decided it,
    without typing anything:
 
    ```

@@ -12,6 +12,7 @@ mod init;
 mod install;
 mod ipc;
 mod keys;
+mod lint;
 mod macos;
 mod output;
 mod runtime;
@@ -206,6 +207,14 @@ fn real_main() -> Result<()> {
             let c = config::load(&cfg_path)?;
             println!("OK: {}\n", cfg_path.display());
             print!("{}", c.summary());
+            // The file works; these are parts of it that can never take effect
+            let warnings = lint::warnings(&c);
+            if !warnings.is_empty() {
+                println!();
+            }
+            for w in &warnings {
+                println!("warning: {w}");
+            }
         }
         "devices" => {
             args.done()?;
