@@ -44,6 +44,14 @@ pub fn stamp(path: &Path) -> Stamp {
     }))
 }
 
+/// The config file and the files it includes: a change to any of them means a reload
+fn stamps(path: &Path, cfg: &Config) -> Vec<Stamp> {
+    std::iter::once(path)
+        .chain(cfg.includes.iter().map(PathBuf::as_path))
+        .map(stamp)
+        .collect()
+}
+
 pub fn default_loader() -> Loader {
     Arc::new(|p: &Path| config::load(p))
 }
@@ -73,7 +81,7 @@ pub struct Runtime {
     effects: EffectFn,
     on_reload: Option<ReloadHook>,
     on_shutdown: Option<ReloadHook>,
-    stamp: Stamp,
+    stamp: Vec<Stamp>,
     reload_requested: bool,
     exit_requested: Option<String>,
     loader: Loader,
@@ -104,7 +112,7 @@ impl Runtime {
         out: Box<dyn Output>,
         effects: impl FnMut(&Out) + 'static,
     ) {
-        let stamp = stamp(&cfg_path);
+        let stamp = stamps(&cfg_path, &cfg);
         let rt = Runtime {
             engine: Engine::new(cfg),
             out,
@@ -252,8 +260,14 @@ impl Runtime {
         self.loading = false;
         match res {
             Ok(c) => {
+                // If the set of included files changed, watch the new one. Otherwise keep the stamps taken
+                // before loading, so that a save made while loading is not missed
+                let same_files = c.includes == self.engine.config().includes;
                 let outs = self.engine.set_config(Arc::new(c));
                 self.apply(outs);
+                if !same_files {
+                    self.stamp = stamps(&self.cfg_path, self.engine.config());
+                }
                 if let Some(mut hook) = self.on_reload.take() {
                     hook(self);
                     self.on_reload = Some(hook);
@@ -274,7 +288,7 @@ impl Runtime {
             let reason = self.exit_requested.take().unwrap_or_else(|| "Received signal".into());
             self.shutdown(&reason);
         }
-        let now = stamp(&self.cfg_path);
+        let now = stamps(&self.cfg_path, self.engine.config());
         let hup = HUP.swap(false, Ordering::SeqCst);
         if hup || self.reload_requested || now != self.stamp {
             self.stamp = now;
@@ -535,6 +549,29 @@ mod tests {
         assert_eq!(load_state(&link), None);
         std::fs::write(&path, "{ broken").unwrap();
         assert_eq!(load_state(&path), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Saving an included file is a change, and so is a different set of included files
+    #[test]
+    fn stamps_cover_included_files() {
+        let dir = std::env::temp_dir().join(format!("krm-stamps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (main, part) = (dir.join("config.toml"), dir.join("part.toml"));
+        std::fs::write(&main, "include = [\"part.toml\"]\n").unwrap();
+        std::fs::write(&part, "[layers.base]\na = \"b\"\n").unwrap();
+        let cfg = config::load(&main).unwrap();
+        let before = stamps(&main, &cfg);
+        assert_eq!(before.len(), 2);
+        assert_eq!(before, stamps(&main, &cfg));
+
+        std::fs::write(&part, "[layers.base]\na = \"c\"\nd = \"e\"\n").unwrap();
+        let after = stamps(&main, &cfg);
+        assert_eq!(before[0], after[0]);
+        assert_ne!(before[1], after[1]);
+
+        assert_eq!(stamps(&main, &config::parse("").unwrap()).len(), 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

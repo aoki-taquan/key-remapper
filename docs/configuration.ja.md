@@ -159,6 +159,25 @@ ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml
 launchd の plist も dotfiles で管理したい場合は `key-remapper install --print` の出力を使う
 (daemon が動かすバイナリは root 所有の場所に置く必要があるので、配置は `install` に任せる)。
 
+## 設定を複数のファイルに分ける
+
+```toml
+include = ["devices.toml", "layers/nav.toml", "~/dotfiles/key-remapper/work.toml"]
+```
+
+`include` は本体のファイルの先頭、最初の `[セクション]` より前に書く。書いた順に読み込み、最後に本体を重ねる:
+
+- パスは本体のファイルからの相対 (symlink なら実体のファイルから)。`~/` と絶対パスも使える
+- `[[rule]]`、`[[combo]]`、`[[device_map]]`、`[[mouse]]` は読んだ順につなぐ。なので include した
+  ファイルの rule が本体の rule より先に評価される
+- 複数のファイルで定義したレイヤーやデバイスは、全部を合わせたものになる (`[layers.base]` を分けて書ける)
+- それ以外で同じものを 2 回設定したら、後に読んだファイルの値になる。本体が最後
+- include したファイルからさらに include はできない。include できるのは 16 個まで
+
+include したファイルを保存しても、本体と同じように自動で読み直す。エラーにはそのファイルの名前が出る。
+注意が 1 つ: 新しく足した include が壊れていると前の設定のまま動き続け、その新しいファイルはまだ監視して
+いないので、直したあと本体をもう一度保存する (または `key-remapper reload`)。
+
 ## 補足
 
 - 条件付きレイヤーは、ファイルの後ろにあるものほど優先される
