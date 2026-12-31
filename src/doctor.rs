@@ -299,7 +299,9 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
                     post_event_pane(f.os)
                 ))
                 .fix(format!("  {HELPER_APP_PATH}"))
-                .fix("(in the file dialog, press Cmd+Shift+G and paste the path)")
+                .fix("Easiest: show it in Finder with the command below, and drag it into that list.")
+                .fix(format!("  open -R \"{HELPER_APP_PATH}\""))
+                .fix("(or click \"+\", press Cmd+Shift+G in the file dialog and paste the path)")
                 .fix("Only this helper needs it, not key-remapper itself. It starts by itself within half a minute.");
         } else if output.starts_with("corehid") && problem.is_empty() && f.helper_installed && !f.helper_registered {
             c = c
@@ -489,6 +491,13 @@ mod tests {
         );
         // The permission is the helper's alone: never tell the user to give it to the program that reads keys
         assert!(c.fix.iter().any(|l| l.trim() == HELPER_APP_PATH), "{c:?}");
+        // The folder is tedious to reach in the file dialog: offer the command that shows the helper in Finder
+        assert!(
+            c.fix
+                .iter()
+                .any(|l| l.trim() == format!("open -R \"{HELPER_APP_PATH}\"")),
+            "{c:?}"
+        );
         assert!(
             !c.fix
                 .iter()
