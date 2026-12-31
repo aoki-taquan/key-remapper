@@ -33,6 +33,9 @@ on:
 
 permissions:
   contents: write
+  # For the build provenance attestation (signed by GitHub, tied to this workflow run)
+  id-token: write
+  attestations: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -139,6 +142,13 @@ jobs:
           codesign --verify --strict --deep --verbose=2 "$app"
           xcrun stapler validate "$app"
           spctl -a -vv -t exec "$app"
+
+      # Lets anyone check that a tarball was built by this workflow from this repository:
+      #   gh attestation verify key-remapper-*.tar.gz --repo aoki-taquan/key-remapper
+      - name: attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: target/dist/*.tar.gz
 
       - name: GitHub Release
         env:
