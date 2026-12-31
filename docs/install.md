@@ -107,15 +107,7 @@ Physical keyboards are not seized until the virtual keyboard is ready, so you ne
 halfway. If something goes wrong, press `left_control + spacebar + escape` together to quit
 immediately (the seize is released).
 
-## Shell completion and scripting
-
-```sh
-key-remapper completions zsh > ~/.zfunc/_key-remapper     # a directory in $fpath; then restart zsh
-key-remapper completions bash > ~/.key-remapper.bash      # and source it from ~/.bashrc
-key-remapper completions fish > ~/.config/fish/completions/key-remapper.fish
-```
-
-Commands, options and key names complete, including each key of `explain ctrl+shift+a`.
+## Scripting
 
 `key-remapper status --json` prints the same state as `status` as one JSON object (`engine.layers`,
 `engine.paused`, `ready`, `devices`, ...), for scripts and status bars. Like `status`, it never contains

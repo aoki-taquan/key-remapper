@@ -83,44 +83,6 @@ fn explain_simulates_without_a_daemon() {
     assert!(!o.status.success() && stderr(&o).contains("unknown key"));
 }
 
-/// The scripts must at least parse in the shells they are for (skipped for a shell that is not installed)
-#[test]
-fn completion_scripts_parse() {
-    for (shell, check) in [("zsh", "-n"), ("bash", "-n"), ("fish", "--no-execute")] {
-        let o = run(&["completions", shell]);
-        assert!(o.status.success(), "{}", stderr(&o));
-        let d = std::env::temp_dir().join(format!("krm-comp-{shell}-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let f = d.join("script");
-        std::fs::write(&f, stdout(&o)).unwrap();
-        if let Ok(r) = std::process::Command::new(shell).arg(check).arg(&f).output() {
-            assert!(r.status.success(), "{shell}: {}", String::from_utf8_lossy(&r.stderr));
-        }
-        std::fs::remove_dir_all(&d).ok();
-    }
-    // The bash macOS ships is 3.2: the function must run there, not only parse
-    let d = std::env::temp_dir().join(format!("krm-comp-run-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let f = d.join("kr.bash");
-    std::fs::write(&f, stdout(&run(&["completions", "bash"]))).unwrap();
-    let script = format!(
-        "source '{}'; COMP_WORDS=(key-remapper explain ctrl+caps); COMP_CWORD=2; _key_remapper; echo \"${{COMPREPLY[*]}}\"",
-        f.display()
-    );
-    if let Ok(r) = std::process::Command::new("/bin/bash").arg("-c").arg(&script).output() {
-        assert_eq!(
-            String::from_utf8_lossy(&r.stdout).trim(),
-            "ctrl+caps_lock",
-            "{}",
-            String::from_utf8_lossy(&r.stderr)
-        );
-        assert!(r.stderr.is_empty(), "{}", String::from_utf8_lossy(&r.stderr));
-    }
-    std::fs::remove_dir_all(&d).ok();
-    assert!(!run(&["completions", "powershell"]).status.success());
-    assert!(!run(&["completions"]).status.success());
-}
-
 /// A warning does not make `check` fail: the config works
 #[test]
 fn check_warns_about_dead_parts() {

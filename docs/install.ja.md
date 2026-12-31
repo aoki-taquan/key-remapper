@@ -105,15 +105,7 @@ v0.3.x から上げるとき: 以前はこの許可を key-remapper 本体に与
 仮想キーボードの準備ができるまで物理キーボードは占有しないので、途中で入力できなくなることはない。
 困ったら `left_control + spacebar + escape` の同時押しで即終了する (占有が解ける)。
 
-## シェル補完とスクリプト
-
-```sh
-key-remapper completions zsh > ~/.zfunc/_key-remapper     # $fpath にあるディレクトリへ。zsh を起動し直す
-key-remapper completions bash > ~/.key-remapper.bash      # ~/.bashrc から source する
-key-remapper completions fish > ~/.config/fish/completions/key-remapper.fish
-```
-
-コマンド、オプション、キー名を補完する。`explain ctrl+shift+a` のキーも 1 つずつ補完する。
+## スクリプトから使う
 
 `key-remapper status --json` は `status` と同じ状態を 1 つの JSON オブジェクトで出す (`engine.layers`、
 `engine.paused`、`ready`、`devices` など)。スクリプトやステータスバー向け。`status` と同じく、
