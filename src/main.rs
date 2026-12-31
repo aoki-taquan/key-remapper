@@ -66,7 +66,8 @@ Configuration:
   keys                             List available key names
   explain KEYS... [--app ID] [--device NAME] [--input-source ID] [--hold MS] [--config PATH]
                                    Show what keys do under the config and why, without typing them
-                                   (`explain ctrl+a --app com.google.Chrome`; --hold 300 keeps the key down)
+                                   (`explain ctrl+a --app com.google.Chrome`; --hold 300 keeps the key down;
+                                   for exact timing: `explain down:spacebar 150ms h up:spacebar`)
   init                             Write a starting config for the keyboards connected now to stdout
   import-karabiner [PATH] [--profile NAME]
                                    Convert karabiner.json and write it to stdout

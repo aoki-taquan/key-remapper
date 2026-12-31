@@ -65,7 +65,9 @@ notification while the previous config keeps running, so experimenting is safe.
    ```
 
    Keys are written like a rule's `from`; `--device NAME` types on a keyboard named in the config, and
-   `--hold 300` keeps the last key down for 300 ms (to see the hold side of a tap/hold). If you lock yourself out, press `left_control + spacebar + escape` together to quit.
+   `--hold 300` keeps the last key down for 300 ms (to see the hold side of a tap/hold). For exact
+   timing, write the halves of a key press and the waits yourself, which is how to find the
+   `tapping_term_ms` that suits you: `key-remapper explain down:spacebar 150ms h up:spacebar`. If you lock yourself out, press `left_control + spacebar + escape` together to quit.
 
 The examples assume a US-layout keyboard and, where input sources come up, Japanese input, because that is
 what the author uses. Nothing in the format depends on either: on another layout only the key names look

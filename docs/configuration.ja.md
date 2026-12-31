@@ -63,7 +63,9 @@
    ```
 
    キーは rule の `from` と同じ書き方。`--device NAME` で設定に書いたキーボードで打ったことにし、
-   `--hold 300` で最後のキーを 300 ms 押し続ける (tap/hold の hold 側を見るとき)。
+   `--hold 300` で最後のキーを 300 ms 押し続ける (tap/hold の hold 側を見るとき)。時刻を正確に
+   決めたいときは、押す・離すと待ち時間を自分で書く (`tapping_term_ms` の調整に使える):
+   `key-remapper explain down:spacebar 150ms h up:spacebar`。
    操作不能になったら `left_control + spacebar + escape` の同時押しで終了する。
 
 例は US 配列のキーボードと、入力ソースが出てくるところでは日本語入力を前提にしている (作者の環境がそうなので)。
