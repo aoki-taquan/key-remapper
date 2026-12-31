@@ -90,6 +90,7 @@ emergency_exit = ["left_control", "spacebar", "escape"]   # [] disables it
 ignore_products = ["My Device"]                           # also never touch these (Karabiner / key-remapper are always ignored)
 restore_on_exit = true       # standalone: undo hidutil mappings on exit
 text_layout = "us"           # us / jis: the layout macOS reads the virtual keyboard with (for "text:")
+# on_layer_change = "sketchybar --trigger layer"   # run when the layers switched on by keys change (see Notes)
 backend = "auto"             # auto / vhid / corehid
 # virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code: vhid only
 
@@ -203,6 +204,12 @@ watched yet, so after fixing it save the main file again (or run `key-remapper r
 - In a rule's `from`, a modifier named with a side (`right_cmd+a`, `left_shift+a`) must be that very key;
   a name without a side (`cmd+a`) accepts either. The side is judged after `[[device_map]]`, so a key
   mapped to `right_command` counts as the right one. `optional` ignores sides.
+- `on_layer_change` runs its command through `sh -c`, with your privileges (by the agent, like `shell:`),
+  each time the set of layers switched on by keys changes: held (`layer:`), one-shot and toggled ones.
+  `KEY_REMAPPER_LAYER` holds the top layer and `KEY_REMAPPER_LAYERS` all of them, top first, ending with the
+  base layer (`nav,num,base`). A layer held for a moment runs it twice, on press and on release. Layers
+  turned on by a `when` are not reported, and nothing runs at the login window. For a status bar that
+  polls instead, there is `key-remapper status --json`.
 - `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
 
 ## Saved state

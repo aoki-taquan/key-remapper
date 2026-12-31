@@ -61,6 +61,7 @@ struct RawSettings {
     ignore_products: Option<Vec<String>>,
     restore_on_exit: Option<bool>,
     text_layout: Option<String>,
+    on_layer_change: Option<String>,
     backend: Option<String>,
     virtual_keyboard: Option<RawVirtualKeyboard>,
 }
@@ -206,6 +207,8 @@ pub struct Settings {
     pub restore_on_exit: bool,
     /// The layout macOS reads the virtual keyboard with (decides which keys `text:` presses)
     pub text_layout: keys::TextLayout,
+    /// Shell command run (with the user's privileges) whenever the layers switched on by keys change
+    pub on_layer_change: Option<String>,
     pub backend: BackendKind,
     pub virtual_keyboard: (u64, u64, u64),
 }
@@ -903,6 +906,7 @@ pub fn parse(text: &str) -> Result<Config> {
             v
         },
         restore_on_exit: rs.restore_on_exit.unwrap_or(true),
+        on_layer_change: rs.on_layer_change.clone().filter(|c| !c.trim().is_empty()),
         text_layout: match rs.text_layout.as_deref().unwrap_or("us") {
             "us" | "ansi" => keys::TextLayout::Us,
             "jis" => keys::TextLayout::Jis,
