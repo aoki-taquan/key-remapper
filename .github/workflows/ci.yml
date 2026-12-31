@@ -44,8 +44,9 @@ jobs:
       - name: smoke test
         run: |
           ./target/release/key-remapper --version
-          ./target/release/key-remapper check --config examples/config.toml > /dev/null
-          ./target/release/key-remapper check --config examples/full.toml > /dev/null
+          for f in examples/*.toml; do
+            ./target/release/key-remapper check --config "$f" > /dev/null
+          done
 
   swift:
     name: CoreHID helper (build)

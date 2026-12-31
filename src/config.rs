@@ -1187,7 +1187,7 @@ mod tests {
     #[test]
     fn examples_parse() {
         for (name, text) in [
-            ("config.toml", include_str!("../examples/config.toml")),
+            ("author.toml", include_str!("../examples/author.toml")),
             ("full.toml", include_str!("../examples/full.toml")),
         ] {
             let c = parse(text).unwrap_or_else(|e| panic!("{name}: {e:#}"));

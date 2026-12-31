@@ -71,7 +71,8 @@ Installation:
   sudo key-remapper install [--config PATH] [--sign [--identity X] [--profile P]]
                                    Register the daemon (root) + agent with launchd and start them.
                                    --sign: sign with the certificate and provisioning profile
-                                   in this Mac's keychain before installing (release builds are unsigned)
+                                   in this Mac's keychain before installing (for a build from source;
+                                   releases are already signed)
   key-remapper install --standalone [--config PATH]
                                    Register and start the driverless standalone mode
   install [--standalone] --print   Only print the plists (if you manage them with dotfiles)

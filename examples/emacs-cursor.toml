@@ -1,0 +1,62 @@
+# Emacs-style cursor keys (ctrl+a / e / b / f / p / n / d / h) in the apps you list.
+# macOS text fields already understand most of these; this makes them work in apps that do not
+# (browsers, Electron apps, Office), and with Shift held to select.
+#
+# List the apps by bundle id (a regular expression). To find one:
+#   osascript -e 'id of app "Slack"'
+# or watch `key-remapper status`, whose `app:` line shows the frontmost app.
+
+[app_groups]
+emacs_cursor = [
+  '^com\.google\.Chrome$',
+  '^com\.tinyspeck\.slackmacgap$',
+  '^com\.microsoft\.',
+]
+
+[[rule]]
+from = "ctrl+a"
+optional = ["shift"]
+to = "cmd+left_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+e"
+optional = ["shift"]
+to = "cmd+right_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+b"
+optional = ["shift"]
+to = "left_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+f"
+optional = ["shift"]
+to = "right_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+p"
+optional = ["shift"]
+to = "up_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+n"
+optional = ["shift"]
+to = "down_arrow"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+d"
+optional = ["shift"]
+to = "delete_forward"
+when = { app = ["@emacs_cursor"] }
+
+[[rule]]
+from = "ctrl+h"
+optional = ["shift"]
+to = "delete_or_backspace"
+when = { app = ["@emacs_cursor"] }

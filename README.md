@@ -37,8 +37,13 @@ TOML file and no GUI, and offers QMK / kanata-level features (layers, tap-hold, 
 | Convert a Karabiner config | `key-remapper import-karabiner` |
 
 Examples:
-- [`examples/config.toml`](examples/config.toml) — a Karabiner config ported as-is
+- [`examples/minimal.toml`](examples/minimal.toml) — the smallest useful config (Caps Lock → Control); start here
+- [`examples/eisuu-kana.toml`](examples/eisuu-kana.toml) — tap ⌘ to switch between English and Japanese input
+- [`examples/nav-layer.toml`](examples/nav-layer.toml) — arrow keys on h / j / k / l while Space is held
+- [`examples/emacs-cursor.toml`](examples/emacs-cursor.toml) — Emacs-style cursor keys in the apps you list
+- [`examples/external-keyboard.toml`](examples/external-keyboard.toml) — different settings per keyboard
 - [`examples/full.toml`](examples/full.toml) — every feature (a 40% layout on a MacBook's built-in keyboard)
+- [`examples/author.toml`](examples/author.toml) — the author's own config, ported from Karabiner-Elements
 
 Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
 [architecture and security](docs/architecture.md).

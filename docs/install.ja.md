@@ -55,7 +55,7 @@ make install PROFILE=path/to.provisionprofile   # プロファイルを指定す
 ```sh
 # Karabiner-Elements を終了する (同時に動かすとデバイスの取り合いになる)
 mkdir -p ~/.config/key-remapper
-key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # または examples/ からコピー
+key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # または examples/minimal.toml から始める
 key-remapper check                                                     # 設定の検証
 
 sudo key-remapper install           # 署名済みの Release (そのまま corehid が使える)、または vhid だけで使う場合

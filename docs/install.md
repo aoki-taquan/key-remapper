@@ -55,7 +55,7 @@ make install PROFILE=path/to.provisionprofile   # choose the provisioning profil
 ```sh
 # Quit Karabiner-Elements (running both makes them fight over the devices)
 mkdir -p ~/.config/key-remapper
-key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # or copy one from examples/
+key-remapper import-karabiner > ~/.config/key-remapper/config.toml   # or start from examples/minimal.toml
 key-remapper check                                                     # validate the config
 
 sudo key-remapper install           # a signed release (corehid works as is), or vhid only

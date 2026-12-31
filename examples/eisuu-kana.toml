@@ -1,0 +1,7 @@
+# Switch between Japanese and English input with the ⌘ keys, on a keyboard without eisuu/kana keys (US, ISO).
+# Tapped alone: left ⌘ = eisuu (English), right ⌘ = kana (Japanese). Held with another key: plain ⌘.
+# A JIS keyboard already has these two keys, so it does not need this.
+
+[layers.base]
+left_command = { alone = "japanese_eisuu", hold = "left_command" }
+right_command = { alone = "japanese_kana", hold = "right_command" }

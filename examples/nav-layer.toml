@@ -1,0 +1,15 @@
+# Arrow keys on the home row: hold Space and press h / j / k / l.
+# Tapping Space still types a space.
+
+[layers.base]
+spacebar = { tap = "spacebar", hold = "layer:nav" }
+
+[layers.nav]
+h = "left_arrow"
+j = "down_arrow"
+k = "up_arrow"
+l = "right_arrow"
+u = "page_up"
+d = "page_down"
+a = "home"
+e = "end"

@@ -7,8 +7,49 @@ file reloads it automatically; if it is broken, the previous config keeps runnin
 notification. Validate it with `key-remapper check`.
 
 Examples:
-- [`examples/config.toml`](../examples/config.toml) — a Karabiner config ported over
-- [`examples/full.toml`](../examples/full.toml) — every feature
+- [`examples/minimal.toml`](../examples/minimal.toml) — the smallest useful config (Caps Lock → Control); start here
+- [`examples/eisuu-kana.toml`](../examples/eisuu-kana.toml) — tap ⌘ to switch between English and Japanese input
+- [`examples/nav-layer.toml`](../examples/nav-layer.toml) — arrow keys on h / j / k / l while Space is held
+- [`examples/emacs-cursor.toml`](../examples/emacs-cursor.toml) — Emacs-style cursor keys in the apps you list
+- [`examples/external-keyboard.toml`](../examples/external-keyboard.toml) — different settings per keyboard
+- [`examples/full.toml`](../examples/full.toml) — every feature (a 40% layout on a MacBook's built-in keyboard)
+- [`examples/author.toml`](../examples/author.toml) — the author's own config, ported from Karabiner-Elements
+
+## Your first config
+
+Start small and add one thing at a time. Saving the file applies it, and a broken file is rejected with a
+notification while the previous config keeps running, so experimenting is safe.
+
+1. Copy the smallest example and install (see [install.md](install.md)):
+
+   ```sh
+   mkdir -p ~/.config/key-remapper
+   cp examples/minimal.toml ~/.config/key-remapper/config.toml   # in a release: share/key-remapper/examples/
+   ```
+
+2. Find the names of the keys you want to change. `key-remapper monitor` prints each key as you press it;
+   `key-remapper keys` lists them all. Names are positions on a US keyboard (the key right of `L` is
+   `semicolon` whatever is printed on it), the same as Karabiner-Elements' `key_code`.
+
+3. Decide where the change goes:
+
+   | You want | Use |
+   |---|---|
+   | one key to always be another key | `[[device_map]]` |
+   | a key to do something different when tapped, held, or pressed twice | `[layers.base]` |
+   | a set of keys that changes while another key is held | a layer: `hold = "layer:X"` and `[layers.X]` |
+   | a shortcut (with modifiers) to become another one, maybe only in some apps | `[[rule]]` |
+   | settings for one keyboard only | `[devices.X]`, then `devices = ["X"]` or `when = { device = ["X"] }` |
+
+4. For per-keyboard settings, `key-remapper devices` lists the connected keyboards with their IDs, and shows
+   which settings apply to each.
+
+5. Check before relying on it: `key-remapper check` validates the file, and `key-remapper status` shows what
+   is running. If you lock yourself out, press `left_control + spacebar + escape` together to quit.
+
+The examples assume a US-layout keyboard and, where input sources come up, Japanese input, because that is
+what the author uses. Nothing in the format depends on either: on another layout only the key names look
+unfamiliar (step 2), and `text:` types US-layout ASCII.
 
 ## Overview
 

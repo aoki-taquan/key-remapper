@@ -6,8 +6,48 @@
 壊れていれば前の設定のまま動き続けて通知で知らせる。`key-remapper check` で検証できる。
 
 例:
-- [`examples/config.toml`](../examples/config.toml) — Karabiner の設定を移植したもの
-- [`examples/full.toml`](../examples/full.toml) — 全機能の例
+- [`examples/minimal.toml`](../examples/minimal.toml) — 最小の設定 (Caps Lock → Control)。まずはここから
+- [`examples/eisuu-kana.toml`](../examples/eisuu-kana.toml) — ⌘ の単押しで英数 / かなを切り替える
+- [`examples/nav-layer.toml`](../examples/nav-layer.toml) — Space を押している間、h / j / k / l が矢印キー
+- [`examples/emacs-cursor.toml`](../examples/emacs-cursor.toml) — 指定したアプリで Emacs 風のカーソル移動
+- [`examples/external-keyboard.toml`](../examples/external-keyboard.toml) — キーボードごとに別の設定
+- [`examples/full.toml`](../examples/full.toml) — 全機能の例 (MacBook 内蔵キーボードに 40% 配列を載せる)
+- [`examples/author.toml`](../examples/author.toml) — 作者自身の設定 (Karabiner-Elements から移植したもの)
+
+## 最初の設定
+
+小さく始めて、1 つずつ足していく。保存すれば反映され、壊れた設定は通知を出して弾き、前の設定のまま
+動き続けるので、気軽に試してよい。
+
+1. 最小の例をコピーしてインストールする ([install.ja.md](install.ja.md)):
+
+   ```sh
+   mkdir -p ~/.config/key-remapper
+   cp examples/minimal.toml ~/.config/key-remapper/config.toml   # Release では share/key-remapper/examples/
+   ```
+
+2. 変えたいキーの名前を調べる。`key-remapper monitor` は押したキーの名前を表示し、`key-remapper keys` は
+   全部を一覧する。名前は US 配列での位置を表す (`L` の右のキーは、刻印が何であっても `semicolon`)。
+   Karabiner-Elements の `key_code` と同じ。
+
+3. どこに書くかを決める:
+
+   | やりたいこと | 書く場所 |
+   |---|---|
+   | あるキーを常に別のキーにする | `[[device_map]]` |
+   | 単押し・長押し・2 回押しで動きを変える | `[layers.base]` |
+   | あるキーを押している間だけ、ほかのキーの意味を変える | レイヤー: `hold = "layer:X"` と `[layers.X]` |
+   | 修飾キー付きのショートカットを別のものにする (特定のアプリだけ、も可) | `[[rule]]` |
+   | 特定のキーボードだけの設定 | `[devices.X]` を書き、`devices = ["X"]` または `when = { device = ["X"] }` |
+
+4. キーボードごとの設定には、`key-remapper devices` で接続中のキーボードと ID、それぞれに当たる設定を確認する。
+
+5. 使う前に確かめる: `key-remapper check` で検証し、`key-remapper status` で動いている状態を見る。
+   操作不能になったら `left_control + spacebar + escape` の同時押しで終了する。
+
+例は US 配列のキーボードと、入力ソースが出てくるところでは日本語入力を前提にしている (作者の環境がそうなので)。
+書式そのものはどちらにも依存しない。ほかの配列ではキー名が見慣れないだけで (手順 2)、`text:` は
+US 配列の ASCII を打つ。
 
 ## 全体
 
