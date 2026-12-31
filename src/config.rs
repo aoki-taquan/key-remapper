@@ -62,6 +62,8 @@ struct RawSettings {
     restore_on_exit: Option<bool>,
     text_layout: Option<String>,
     on_layer_change: Option<String>,
+    #[serde(default)]
+    passthrough_apps: Vec<String>,
     backend: Option<String>,
     virtual_keyboard: Option<RawVirtualKeyboard>,
 }
@@ -209,6 +211,8 @@ pub struct Settings {
     pub text_layout: keys::TextLayout,
     /// Shell command run (with the user's privileges) whenever the layers switched on by keys change
     pub on_layer_change: Option<String>,
+    /// While one of these apps is frontmost nothing is remapped (regexes on the bundle id)
+    pub passthrough_apps: Vec<Regex>,
     pub backend: BackendKind,
     pub virtual_keyboard: (u64, u64, u64),
 }
@@ -872,7 +876,7 @@ pub fn parse(text: &str) -> Result<Config> {
     let raw: RawConfig = toml::from_str(text)?;
     let rs = &raw.settings;
     let vk = rs.virtual_keyboard.as_ref();
-    let settings = Settings {
+    let mut settings = Settings {
         tapping_term_ms: rs.tapping_term_ms.unwrap_or(200),
         quick_tap_ms: rs.quick_tap_ms.unwrap_or(150),
         combo_term_ms: rs.combo_term_ms.unwrap_or(50),
@@ -906,6 +910,8 @@ pub fn parse(text: &str) -> Result<Config> {
             v
         },
         restore_on_exit: rs.restore_on_exit.unwrap_or(true),
+        // Filled in below, once the app groups it may name are known
+        passthrough_apps: Vec::new(),
         on_layer_change: rs.on_layer_change.clone().filter(|c| !c.trim().is_empty()),
         text_layout: match rs.text_layout.as_deref().unwrap_or("us") {
             "us" | "ansi" => keys::TextLayout::Us,
@@ -960,6 +966,15 @@ pub fn parse(text: &str) -> Result<Config> {
         }
     }
 
+    settings.passthrough_apps = {
+        let c = Ctx {
+            layer_names: Vec::new(),
+            devices: &devices,
+            groups: groups.clone(),
+            s: &settings,
+        };
+        c.regexes(&rs.passthrough_apps, "settings.passthrough_apps")?
+    };
     let ctx = Ctx {
         layer_names: layer_names.clone(),
         devices: &devices,

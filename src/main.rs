@@ -373,6 +373,9 @@ fn print_status(s: &serde_json::Value) {
     println!("config:  {}", g("config").as_str().unwrap_or("?"));
     let e = g("engine");
     println!("paused:  {}", e.get("paused").cloned().unwrap_or_default());
+    if e.get("passthrough").and_then(|v| v.as_bool()) == Some(true) {
+        println!("         the frontmost app is in passthrough_apps: nothing is remapped");
+    }
     println!("layers:  {}", e.get("layers").cloned().unwrap_or_default());
     println!("vars:    {}", e.get("vars").cloned().unwrap_or_default());
     println!("pressed: {}", e.get("pressed").cloned().unwrap_or_default());

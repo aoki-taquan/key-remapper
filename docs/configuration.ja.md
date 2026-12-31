@@ -91,6 +91,7 @@ emergency_exit = ["left_control", "spacebar", "escape"]   # [] で無効
 ignore_products = ["My Device"]                           # 製品名にこれを含むデバイスも触らない (Karabiner と key-remapper は常に除外)
 restore_on_exit = true       # standalone: 終了時に hidutil の置き換えを戻す
 text_layout = "us"           # us / jis: macOS が仮想キーボードをどの配列として読むか ("text:" 用)
+# passthrough_apps = ['^com\.vmware\.fusion$', "@games"]   # これらのアプリが最前面の間は何も変換しない (補足を参照)
 # on_layer_change = "sketchybar --trigger layer"   # キーで切り替えたレイヤーが変わるたびに実行 (補足を参照)
 backend = "auto"             # auto / vhid / corehid
 # virtual_keyboard = { vendor_id = 0x05ac, product_id = 0x024f, country_code = 0 }   # country_code は vhid だけ
@@ -203,6 +204,11 @@ include したファイルを保存しても、本体と同じように自動で
 - rule の `from` で左右を付けて書いた修飾キー (`right_cmd+a`、`left_shift+a`) は、そのキーそのものが
   押されている必要がある。左右を付けない名前 (`cmd+a`) はどちらでもよい。左右は `[[device_map]]` の後で
   判定するので、`right_command` に置き換えたキーは右として扱う。`optional` は左右を見ない
+- `passthrough_apps` に書いたアプリ (bundle id の正規表現、または `@グループ`) では、キーボードを物理的な
+  ままにする。レイヤー、rule、combo だけでなく、`[[device_map]]` とマウスの設定も効かない。自前でキーを
+  置き換える仮想マシン、リモートデスクトップ、ゲーム向け。切り替わるのはキーを押していない瞬間で、
+  キーを押している間にアプリが変わった場合は、全部のキーを離すまで前の動作が続く。非常口は効く。
+  効いている間は `key-remapper status` に表示される
 - `on_layer_change` のコマンドは、キーで切り替えたレイヤー (押している間の `layer:`、one-shot、toggle) の
   組が変わるたびに、`sh -c` であなたの権限で実行する (`shell:` と同じく agent が実行する)。
   `KEY_REMAPPER_LAYER` にいちばん上のレイヤー、`KEY_REMAPPER_LAYERS` に全部を上から順に、最後を base

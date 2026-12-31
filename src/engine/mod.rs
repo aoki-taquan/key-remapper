@@ -76,6 +76,8 @@ pub struct Persist {
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub paused: bool,
+    /// The frontmost app is one of settings.passthrough_apps: nothing is remapped
+    pub passthrough: bool,
     pub layers: Vec<String>,
     pub vars: Vec<(String, String)>,
     pub caps_word: bool,
@@ -195,6 +197,8 @@ pub struct Engine {
     raw_down: BTreeSet<(DevId, Usage)>,
     paused: bool,
     paused_down: BTreeSet<(DevId, Usage)>,
+    /// The frontmost app is one of settings.passthrough_apps (as of the last moment no key was held)
+    app_pass: bool,
 }
 
 impl Engine {
@@ -232,6 +236,7 @@ impl Engine {
             raw_down: BTreeSet::new(),
             paused: false,
             paused_down: BTreeSet::new(),
+            app_pass: false,
         }
     }
 
@@ -354,6 +359,7 @@ impl Engine {
         vars.sort();
         Status {
             paused: self.paused,
+            passthrough: self.app_pass,
             layers,
             vars,
             caps_word: self.caps_word.is_some(),
@@ -411,8 +417,31 @@ impl Engine {
         }
     }
 
+    /// Enter or leave passthrough for settings.passthrough_apps. Only while no key is held: switching
+    /// with a key down would release it under the user's finger (Command, while cycling through apps)
+    /// or leave its release to the other mode
+    fn sync_app_pass(&mut self) {
+        if !self.raw_down.is_empty() {
+            return;
+        }
+        let app = self.ctx.app.as_deref().unwrap_or("");
+        let want = !app.is_empty() && self.cfg.settings.passthrough_apps.iter().any(|r| r.is_match(app));
+        if want == self.app_pass {
+            return;
+        }
+        if want {
+            // Nothing physical is held, but sticky modifiers, pending decisions and mouse motion may be
+            self.release_all();
+            self.note(|| "passthrough app: nothing is remapped".into());
+        }
+        self.app_pass = want;
+    }
+
     pub fn handle(&mut self, ev: In, now: u64) -> Vec<Out> {
         self.now = now;
+        self.sync_app_pass();
+        // In a passthrough app not even [[device_map]] applies: the keyboard is what it physically is
+        let map = !self.app_pass;
         let ev = match ev {
             In::Key { dev, usage, down } => {
                 if down {
@@ -426,7 +455,7 @@ impl Engine {
                 } else {
                     self.raw_down.remove(&(dev, usage));
                 }
-                let mapped = self.map_usage(dev, usage);
+                let mapped = if map { self.map_usage(dev, usage) } else { usage };
                 if down && mapped != usage {
                     self.note(|| format!("device_map: {} is {}", usage.name(), mapped.name()));
                 }
@@ -438,11 +467,11 @@ impl Engine {
             }
             In::Repeat { dev, usage } => In::Repeat {
                 dev,
-                usage: self.map_usage(dev, usage),
+                usage: if map { self.map_usage(dev, usage) } else { usage },
             },
             other => other,
         };
-        if self.paused {
+        if self.paused || self.app_pass {
             self.passthrough(ev);
         } else {
             self.feed(ev);
