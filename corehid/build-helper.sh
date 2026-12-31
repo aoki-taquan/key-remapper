@@ -24,6 +24,9 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 lipo -create -output "$app/Contents/MacOS/key-remapper-vhid" "$tmp/vhid-arm64" "$tmp/vhid-x86_64"
 cp "$root/corehid/Info.plist" "$app/Contents/Info.plist"
+# The icon is what identifies the helper in System Settings, where it has to be allowed by hand
+mkdir -p "$app/Contents/Resources"
+cp "$root/corehid/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 # Ad-hoc signature so it is runnable (install --sign re-signs it)
 codesign --force --sign - --identifier com.a-taquan.key-remapper "$app"
