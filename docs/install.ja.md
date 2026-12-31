@@ -111,6 +111,10 @@ v0.3.x から上げるとき: 以前はこの許可を key-remapper 本体に与
 `engine.paused`、`ready`、`devices` など)。スクリプトやステータスバー向け。`status` と同じく、
 押しているキーそのものは含まない (数だけ)。
 
+`key-remapper doctor --json` は診断結果を `{ "ok": ..., "checks": [{ "level", "title", "detail", "fix" }] }`
+の形で出す。壊れているものがあると `ok` が false、終了コードが 1 になる (警告は数えない)。セットアップ用の
+スクリプトから、許可がまだ足りないかどうかを判定できる。
+
 ## `install --sign` がやること
 
 1. キーチェーンから証明書を選ぶ (`--identity` で指定。無ければ Apple Development → Developer ID の順)。

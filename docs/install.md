@@ -113,6 +113,10 @@ immediately (the seize is released).
 `engine.paused`, `ready`, `devices`, ...), for scripts and status bars. Like `status`, it never contains
 the keys being pressed, only how many.
 
+`key-remapper doctor --json` prints its findings as `{ "ok": ..., "checks": [{ "level", "title", "detail",
+"fix" }] }`. `ok` is false, and the exit status 1, when something is broken (warnings do not count), so a
+setup script can tell whether a permission is still missing.
+
 ## What `install --sign` does
 
 1. Picks a certificate from the keychain (`--identity`; otherwise Apple Development, then Developer ID).

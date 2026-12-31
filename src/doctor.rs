@@ -390,9 +390,37 @@ fn config_check(f: &Facts) -> Check {
 }
 
 /// Print the checks. Returns false if any of them failed
-pub fn run(cfg_path: &Path, explicit_config: bool) -> bool {
+/// The same findings for a script: `ok` is false when something is broken (warnings do not count)
+pub fn report_json(checks: &[Check]) -> Value {
+    let list: Vec<Value> = checks
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "level": match c.level {
+                    Level::Ok => "ok",
+                    Level::Warn => "warn",
+                    Level::Fail => "fail",
+                },
+                "title": c.title,
+                "detail": c.detail,
+                "fix": c.fix,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": checks.iter().all(|c| c.level != Level::Fail),
+        "checks": list,
+    })
+}
+
+pub fn run(cfg_path: &Path, explicit_config: bool, json: bool) -> bool {
     let facts = gather(cfg_path, explicit_config);
     let checks = diagnose(&facts);
+    if json {
+        let report = report_json(&checks);
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        return report["ok"] == true;
+    }
     for c in &checks {
         let mark = match c.level {
             Level::Ok => "ok  ",
@@ -533,6 +561,44 @@ mod tests {
         // Upgraded from a version in which the daemon launched the helper: there is no job for it yet
         f.helper_registered = false;
         assert!(fix(&f).contains("launchd does not start it") && fix(&f).contains("sudo key-remapper install"));
+    }
+
+    #[test]
+    fn json_report() {
+        let r = report_json(&diagnose(&healthy()));
+        assert_eq!(r["ok"], true);
+        assert!(r["checks"].as_array().unwrap().iter().all(|c| c["level"] == "ok"));
+
+        let mut f = healthy();
+        set(&mut f, "/ready", json!(false));
+        set(
+            &mut f,
+            "/problem",
+            json!("cannot create HIDVirtualDevice (keyboard). Allow ..."),
+        );
+        let r = report_json(&diagnose(&f));
+        assert_eq!(r["ok"], false);
+        let c = r["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["title"] == "virtual keyboard")
+            .unwrap();
+        assert_eq!(c["level"], "fail");
+        assert!(
+            c["fix"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l.as_str().unwrap().contains("open -R"))
+        );
+
+        // A warning alone leaves `ok` true: the keyboard works
+        let mut f = healthy();
+        set(&mut f, "/engine/paused", json!(true));
+        let r = report_json(&diagnose(&f));
+        assert_eq!(r["ok"], true);
+        assert!(r["checks"].as_array().unwrap().iter().any(|c| c["level"] == "warn"));
     }
 
     #[test]
