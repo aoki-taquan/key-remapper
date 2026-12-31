@@ -32,19 +32,11 @@ pub fn run() -> ! {
             "Requested Input Monitoring permission. Allow it in System Settings > Privacy & Security > Input Monitoring: {exe}"
         );
     }
-    // Set up a relay in case the daemon (root) cannot create our own virtual device (CoreHID).
-    // Does nothing when the daemon runs the helper directly or CoreHID is not used
-    let fallback = crate::output::corehid::find_helper();
-    std::thread::Builder::new()
-        .name("corehid-relay".into())
-        .spawn(move || crate::output::corehid::relay_forever(fallback))
-        .expect("spawn relay");
     // (connection, whether the receiver thread is alive)
     let client: Rc<RefCell<Option<Connection>>> = Default::default();
     let mut last: Option<(Option<String>, Option<String>)> = None;
     let mut tick: u64 = 0;
     let mut warned = false;
-    let mut notified = false;
 
     macos::add_timer(0.05, move || {
         tick += 1;
@@ -95,14 +87,6 @@ pub fn run() -> ! {
                 let input_monitoring = macos::check_permissions(false, false).input_monitoring;
                 let _ = c.send(&Msg::AgentState { input_monitoring });
             }
-        }
-        // macOS shows no dialog when it denies the virtual keyboard, so say it ourselves (once per login)
-        if !notified && crate::output::corehid::HELPER_FAILED.load(Ordering::SeqCst) {
-            notified = true;
-            runtime::exec_effect(
-                "notify",
-                "The virtual keyboard could not start, so keys are not remapped. Run `key-remapper doctor` in a terminal to see what to allow.",
-            );
         }
         // Send state changes
         let now = (macos::frontmost_bundle_id(), macos::input_source_id());

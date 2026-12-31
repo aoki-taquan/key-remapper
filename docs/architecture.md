@@ -5,7 +5,7 @@ English | [日本語](architecture.ja.md)
 ## Components
 
 ```
-physical keyboard/mouse ─(seize)→ daemon (root) ─stdin→ helper (root, CoreHID virtual keyboard/mouse) ─→ macOS
+physical keyboard/mouse ─(seize)→ daemon (root) ─socket→ helper (root, CoreHID virtual keyboard/mouse) ─→ macOS
                                     ↑ frontmost app, input source    ↓ requests to run shell:/open:/notify:
                                agent (user session) ←────────────────┘
 ```
@@ -13,7 +13,7 @@ physical keyboard/mouse ─(seize)→ daemon (root) ─stdin→ helper (root, Co
 | Process | Runs as | Role |
 |---|---|---|
 | `daemon` | root (LaunchDaemon) | Seizes physical devices, runs the remapping engine, writes to the virtual devices, saves state |
-| `key-remapper-vhid` (helper) | root (child of the daemon); with `via=agent`, the user (child of the agent) | Owns the CoreHID `HIDVirtualDevice`s and only forwards the reports it receives from the daemon |
+| `key-remapper-vhid` (helper) | root (its own LaunchDaemon) | Owns the CoreHID `HIDVirtualDevice`s and only forwards the reports it receives from the daemon |
 | `agent` | the user (LaunchAgent) | Reports the frontmost app and input source, runs `shell:` / `open:` / `notify:` with user privileges, asks for Input Monitoring permission |
 | `standalone` | the user | No driver. Uses an event tap and `hidutil` |
 
@@ -24,8 +24,7 @@ The config file is read by a child process running with the user's privileges
 
 | Backend | Path |
 |---|---|
-| corehid (`via=daemon`) | The daemon spawns the helper directly and sends reports over a pipe |
-| corehid (`via=agent`) | Fallback for systems where root cannot create the virtual device: the agent spawns the helper and relays. Used whenever the daemon has no directly launched helper. The daemon keeps retrying the direct launch (every few seconds, then every five minutes after three consecutive failures) and switches back as soon as it succeeds |
+| corehid | launchd starts the helper as a job of its own; the helper connects to the daemon's root-only socket and receives reports over it |
 | vhid | The root-only socket of Karabiner-DriverKit-VirtualHIDDevice |
 
 ### Login window
@@ -33,7 +32,7 @@ The config file is read by a child process running with the user's privileges
 | Screen | Remapped |
 |---|---|
 | FileVault unlock screen right after boot | No (macOS has not started yet; no software, including Karabiner, can do this) |
-| Login window after logout / during user switching | Yes (vhid, or corehid with `via=daemon`) |
+| Login window after logout / during user switching | Yes |
 | Lock screen after login | Yes |
 
 At the login window, app and input-source conditions never match and `shell:` etc. are not run.
@@ -49,14 +48,21 @@ While another user is at the console (fast user switching), devices are not seiz
 
 ## Security
 
-- Only the daemon and the helper (both root) read keystrokes. With `via=daemon` they never pass
-  through a user process.
+- Only the daemon and the helper (both root) read keystrokes. They never pass through a user process.
+- The permission macOS requires for creating a virtual keyboard ("control this Mac") is held by the
+  helper alone. macOS asks it of the process responsible for the one creating the device, and a helper
+  launched by the daemon would make that the daemon, which reads every key. Started by launchd, the
+  helper answers for itself: the permission goes to a program that only forwards reports, and the
+  daemon needs nothing beyond Input Monitoring.
 - The daemon accepts input relaying, shell-execution requests, and frontmost-app updates only from
   programs with **its own code signature** (matching designated requirement, hardened runtime).
   Other processes with the same uid can only query status, reload, pause, and resume; other users
   (except root) are rejected.
-- The helper verifies its parent's signature (same team, identifier, hardened runtime) and refuses
-  to start otherwise, so other programs cannot inject input through the virtual keyboard. The
+- The helper takes reports only from the daemon: it connects to a socket in a directory only root can
+  write to, and verifies that the process listening there runs as root with the right signature (same
+  team, identifier, hardened runtime). The daemon in turn hands keystrokes only to a root process with
+  its own signature, on a socket only root can open. Other programs cannot inject input through the
+  virtual keyboard or read what is sent to it. The
   helper's location cannot be changed from the config.
 - `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
   key press matched, because that would be a stream of what is being typed.

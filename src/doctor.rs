@@ -110,6 +110,8 @@ pub struct Facts {
     pub bin_signature: Option<Signature>,
     pub helper_signature: Option<Signature>,
     pub daemon_registered: bool,
+    /// The helper's own launchd job
+    pub helper_registered: bool,
     /// The running instance's status, or why it could not be reached
     pub status: Option<Value>,
     pub status_error: String,
@@ -149,6 +151,7 @@ fn gather(cfg_path: &Path, explicit_config: bool) -> Facts {
         daemon_registered: Path::new("/Library/LaunchDaemons")
             .join(format!("{LABEL_DAEMON}.plist"))
             .exists(),
+        helper_registered: crate::install::helper_plist_path().exists(),
         status,
         status_error,
         cli_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -157,6 +160,8 @@ fn gather(cfg_path: &Path, explicit_config: bool) -> Facts {
         os: os_version(),
     }
 }
+
+const HELPER_APP_PATH: &str = "/Library/Application Support/key-remapper/key-remapper-vhid.app";
 
 const REINSTALL: &str =
     "Reinstall: `sudo key-remapper install` (add --sign if you build from source and sign on this Mac)";
@@ -219,7 +224,7 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
                 (Some(Signature::Signed { team: a, .. }), Some(Signature::Signed { team: b, .. })) => check(
                     Level::Fail,
                     "installation",
-                    format!("key-remapper and its helper are signed by different teams ({a} and {b}); the helper refuses to start"),
+                    format!("key-remapper and its helper are signed by different teams ({a} and {b}); they refuse to talk to each other"),
                 )
                 .fix(REINSTALL),
                 (Some(Signature::AdHoc), _) | (_, Some(Signature::AdHoc)) => check(
@@ -293,13 +298,18 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
                     "System Settings > Privacy & Security > {}: add and turn on",
                     post_event_pane(f.os)
                 ))
-                .fix(format!("  {bin}"))
+                .fix(format!("  {HELPER_APP_PATH}"))
                 .fix("(in the file dialog, press Cmd+Shift+G and paste the path)")
-                .fix("It starts by itself within a few minutes; `sudo key-remapper restart` makes it immediate.");
-        } else if problem.contains("refusing to start") {
+                .fix("Only this helper needs it, not key-remapper itself. It starts by itself within half a minute.");
+        } else if output.starts_with("corehid") && problem.is_empty() && f.helper_installed && !f.helper_registered {
             c = c
-                .fix("The helper does not trust the program that launched it (different signature).")
+                .fix("The helper is installed but launchd does not start it (this version runs it as its own job).")
                 .fix(REINSTALL);
+        } else if output.starts_with("corehid") && problem.is_empty() {
+            c = c
+                .fix("The helper has not connected to the daemon.")
+                .fix("Wait a few seconds and run `key-remapper doctor` again; if it stays like this, read")
+                .fix("/Library/Logs/key-remapper/vhid.log and /Library/Logs/key-remapper/daemon.log (sudo)");
         } else if output.starts_with("vhid") {
             c = c
                 .fix("Karabiner-DriverKit-VirtualHIDDevice is not running.")
@@ -422,10 +432,11 @@ mod tests {
             bin_signature: signed("TEAM"),
             helper_signature: signed("TEAM"),
             daemon_registered: true,
+            helper_registered: true,
             status: Some(json!({
                 "mode": "daemon",
                 "version": "1.0.0",
-                "output": "corehid (via=daemon keyboard_ready=true pointing_ready=true)",
+                "output": "corehid (keyboard_ready=true pointing_ready=true)",
                 "ready": true,
                 "problem": null,
                 "config": "/x/config.toml",
@@ -476,6 +487,14 @@ mod tests {
             c.fix.iter().any(|l| l.contains("System & App Protection Override")),
             "{c:?}"
         );
+        // The permission is the helper's alone: never tell the user to give it to the program that reads keys
+        assert!(c.fix.iter().any(|l| l.trim() == HELPER_APP_PATH), "{c:?}");
+        assert!(
+            !c.fix
+                .iter()
+                .any(|l| l.trim_end().ends_with("key-remapper/key-remapper")),
+            "{c:?}"
+        );
         // The keyboards are not a second failure: they wait for the virtual keyboard
         assert_eq!(level_of(&checks, "keyboards"), Level::Warn);
 
@@ -483,6 +502,28 @@ mod tests {
         let checks = diagnose(&f);
         let c = checks.iter().find(|c| c.title == "virtual keyboard").unwrap();
         assert!(c.fix.iter().any(|l| l.contains("> Accessibility:")), "{c:?}");
+    }
+
+    /// No error and no keyboard: the helper never reached the daemon
+    #[test]
+    fn helper_that_does_not_connect() {
+        let mut f = healthy();
+        set(&mut f, "/ready", json!(false));
+        set(
+            &mut f,
+            "/output",
+            json!("corehid (keyboard_ready=false pointing_ready=false)"),
+        );
+        let fix = |f: &Facts| {
+            let checks = diagnose(f);
+            let c = checks.iter().find(|c| c.title == "virtual keyboard").unwrap();
+            assert_eq!(c.level, Level::Fail);
+            c.fix.join(" | ")
+        };
+        assert!(fix(&f).contains("vhid.log"), "{}", fix(&f));
+        // Upgraded from a version in which the daemon launched the helper: there is no job for it yet
+        f.helper_registered = false;
+        assert!(fix(&f).contains("launchd does not start it") && fix(&f).contains("sudo key-remapper install"));
     }
 
     #[test]

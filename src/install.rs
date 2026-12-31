@@ -2,6 +2,8 @@
 //!
 //! - Normal (`sudo key-remapper install`):
 //!   LaunchDaemon (root): `key-remapper daemon` … seizes devices and outputs to a virtual keyboard
+//!   LaunchDaemon (root): the CoreHID helper … owns the virtual keyboard (if the helper is installed).
+//!   A job of its own, so that the permission to create the keyboard is the helper's and not the daemon's
 //!   LaunchAgent (user): `key-remapper agent` … reports the frontmost app / input source and runs shell commands
 //!   The binary that runs as root is copied to a root-owned location the user cannot modify.
 //! - standalone (`key-remapper install --standalone`): only a user LaunchAgent. No driver needed.
@@ -14,6 +16,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 pub const LABEL_DAEMON: &str = "com.a-taquan.key-remapper";
+pub const LABEL_HELPER: &str = "com.a-taquan.key-remapper.vhid";
 pub const LABEL_AGENT: &str = "com.a-taquan.key-remapper.agent";
 pub const LABEL_STANDALONE: &str = "com.a-taquan.key-remapper.standalone";
 pub const SYSTEM_DIR: &str = "/Library/Application Support/key-remapper";
@@ -26,6 +29,12 @@ fn daemon_plist_path() -> PathBuf {
     PathBuf::from(format!("/Library/LaunchDaemons/{LABEL_DAEMON}.plist"))
 }
 
+pub fn helper_plist_path() -> PathBuf {
+    PathBuf::from(format!("/Library/LaunchDaemons/{LABEL_HELPER}.plist"))
+}
+
+const HELPER_LOG: &str = "/Library/Logs/key-remapper/vhid.log";
+
 fn agent_plist_path(home: &Path, label: &str) -> PathBuf {
     home.join("Library/LaunchAgents").join(format!("{label}.plist"))
 }
@@ -36,8 +45,15 @@ fn xml_escape(s: &str) -> String {
 
 fn plist(label: &str, args: &[String], log: &Path, keep_alive_on_success: bool) -> String {
     // The daemon (root) log contains config contents etc., so keep it unreadable by other users (umask 027)
-    let umask = if label == LABEL_DAEMON {
+    let umask = if label == LABEL_DAEMON || label == LABEL_HELPER {
         "\n  <key>Umask</key>\n  <integer>23</integer>"
+    } else {
+        ""
+    };
+    // The helper exits when the daemon goes away (taking the virtual keyboard with it) and must be back
+    // as soon as the daemon is: do not make it wait launchd's default 10 seconds
+    let throttle = if label == LABEL_HELPER {
+        "\n  <key>ThrottleInterval</key>\n  <integer>1</integer>"
     } else {
         ""
     };
@@ -67,7 +83,7 @@ fn plist(label: &str, args: &[String], log: &Path, keep_alive_on_success: bool) 
   <key>KeepAlive</key>
   {keep}
   <key>ProcessType</key>
-  <string>Interactive</string>{umask}
+  <string>Interactive</string>{umask}{throttle}
   <key>StandardOutPath</key>
   <string>{log}</string>
   <key>StandardErrorPath</key>
@@ -292,6 +308,20 @@ fn plan(standalone: bool, config: Option<&Path>) -> Result<(Plan, Option<User>)>
                 false,
             ),
         ));
+        let helper = Path::new(SYSTEM_DIR).join(format!(
+            "{}/Contents/MacOS/{}",
+            crate::sign::HELPER_APP,
+            crate::output::corehid::HELPER_NAME
+        ));
+        files.push((
+            helper_plist_path(),
+            plist(
+                LABEL_HELPER,
+                &[helper.display().to_string()],
+                Path::new(HELPER_LOG),
+                true,
+            ),
+        ));
         files.push((
             agent_plist_path(&user.home, LABEL_AGENT),
             plist(
@@ -350,6 +380,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         );
     }
     let exe = std::env::current_exe()?.canonicalize()?;
+    let mut helper_installed = false;
     if !standalone {
         // Put the binary that runs as root in a root-owned location (so the user cannot modify it)
         ensure_root_dir(Path::new(SYSTEM_DIR), 0o755, GID_WHEEL)?;
@@ -430,11 +461,13 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
             );
             let _ = std::fs::remove_dir_all(&dst);
         } else if helper_ok {
+            helper_installed = true;
             println!("CoreHID helper: {}", dst.display());
         }
         // Put the daemon log where only admins can read it
         ensure_root_dir(Path::new("/Library/Logs/key-remapper"), 0o750, GID_ADMIN)?;
         ensure_root_log(Path::new("/Library/Logs/key-remapper/daemon.log"))?;
+        ensure_root_log(Path::new(HELPER_LOG))?;
         println!("binary: {}", bin.display());
     } else if exe.starts_with("/nix/store") || exe.to_string_lossy().contains("/target/") {
         eprintln!(
@@ -454,6 +487,12 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         std::fs::create_dir_all(&user_log_dir)?;
     }
     for (path, body) in &p.files {
+        if path == &helper_plist_path() && !helper_installed {
+            // No usable helper: make sure launchd is not left trying to start one
+            let _ = launchctl(&["bootout", &format!("system/{LABEL_HELPER}")]);
+            let _ = std::fs::remove_file(path);
+            continue;
+        }
         if in_home(path) && is_root {
             as_user(
                 &user,
@@ -476,6 +515,9 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         bootstrap(&gui, &agent_plist_path(&user.home, LABEL_STANDALONE), LABEL_STANDALONE)?;
     } else {
         bootstrap("system", &daemon_plist_path(), LABEL_DAEMON)?;
+        if helper_installed {
+            bootstrap("system", &helper_plist_path(), LABEL_HELPER)?;
+        }
         bootstrap(&gui, &agent_plist_path(&user.home, LABEL_AGENT), LABEL_AGENT)?;
     }
     let allow = if standalone {
@@ -488,10 +530,10 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         if standalone { "standalone" } else { "daemon + agent" },
         user.name,
         if standalone { " (and Accessibility)" } else { "" },
-        if standalone {
-            ""
+        if helper_installed {
+            "\nThe virtual keyboard needs one more permission, for its helper only. macOS shows no dialog for it:\n  System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later;\n  Accessibility before that): add, with full control,\n  /Library/Application Support/key-remapper/key-remapper-vhid.app\n`key-remapper doctor` tells whether anything is still missing."
         } else {
-            "\nThe CoreHID virtual keyboard also needs the same path added, with full control, under\n  System Settings > Privacy & Security > System & App Protection Override\n  (macOS 27.3 and later; macOS shows no dialog for this one)"
+            ""
         }
     );
     Ok(())
@@ -508,6 +550,7 @@ pub fn uninstall() -> Result<()> {
             agent_plist_path(&user.home, LABEL_STANDALONE),
         ),
         (gui.clone(), LABEL_AGENT, agent_plist_path(&user.home, LABEL_AGENT)),
+        ("system".to_string(), LABEL_HELPER, helper_plist_path()),
         ("system".to_string(), LABEL_DAEMON, daemon_plist_path()),
     ] {
         if !path.exists() {
@@ -620,14 +663,29 @@ mod tests {
         let cfg = Path::new("/tmp/krm-test.toml");
         let (p, user) = plan(false, Some(cfg)).unwrap();
         let user = user.unwrap();
-        assert_eq!(p.files.len(), 2);
+        assert_eq!(p.files.len(), 3);
+        // The helper is a job of its own: launched by the daemon, it would not answer for itself to macOS
+        let (hpath, hbody) = &p.files[1];
+        assert_eq!(hpath, &helper_plist_path());
+        let h = lint(hbody);
+        assert_eq!(h["Label"], LABEL_HELPER);
+        assert_eq!(
+            h["ProgramArguments"][0],
+            "/Library/Application Support/key-remapper/key-remapper-vhid.app/Contents/MacOS/key-remapper-vhid"
+        );
+        assert_eq!(h["ProgramArguments"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&h["KeepAlive"], &h["ThrottleInterval"], &h["Umask"]),
+            (&true.into(), &1.into(), &23.into())
+        );
         let (dpath, dbody) = &p.files[0];
         assert_eq!(dpath, &daemon_plist_path());
         let d = lint(dbody);
         assert_eq!(d["ProgramArguments"][0], system_bin().display().to_string());
         assert_eq!(d["ProgramArguments"][3], cfg.display().to_string());
         assert_eq!(d["ProgramArguments"][5], user.uid.to_string());
-        let (apath, abody) = &p.files[1];
+        assert!(d.get("ThrottleInterval").is_none());
+        let (apath, abody) = &p.files[2];
         assert!(apath.starts_with(&user.home));
         assert_eq!(lint(abody)["ProgramArguments"][1], "agent");
 

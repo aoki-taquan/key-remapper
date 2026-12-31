@@ -5,7 +5,7 @@
 ## 構成
 
 ```
-物理キーボード/マウス ─(占有)→ daemon (root) ─stdin→ helper (root、CoreHID の仮想キーボード/マウス) ─→ macOS
+物理キーボード/マウス ─(占有)→ daemon (root) ─socket→ helper (root、CoreHID の仮想キーボード/マウス) ─→ macOS
                                  ↑ 最前面アプリ・入力ソース     ↓ shell: open: notify: の実行依頼
                             agent (ユーザーのセッション) ←──────┘
 ```
@@ -13,7 +13,7 @@
 | プロセス | 権限 | 役割 |
 |---|---|---|
 | `daemon` | root (LaunchDaemon) | 物理デバイスの占有、変換 (エンジン)、仮想キーボードへの出力、状態の保存 |
-| `key-remapper-vhid` (helper) | root (daemon の子)。`via=agent` のときはユーザー (agent の子) | CoreHID の HIDVirtualDevice。daemon から受け取ったレポートを流すだけ |
+| `key-remapper-vhid` (helper) | root (独立した LaunchDaemon) | CoreHID の HIDVirtualDevice。daemon から受け取ったレポートを流すだけ |
 | `agent` | ユーザー (LaunchAgent) | 最前面アプリ・入力ソースを daemon に知らせる、シェル実行などをユーザー権限で行う、入力監視の許可を求める |
 | `standalone` | ユーザー | ドライバなし。イベントタップと hidutil で動く |
 
@@ -23,8 +23,7 @@
 
 | backend | 経路 |
 |---|---|
-| corehid (`via=daemon`) | daemon が helper を直接起動し、パイプでレポートを渡す |
-| corehid (`via=agent`) | root から仮想デバイスを作れない環境向けの予備。agent が helper を起動して中継する。daemon が直接起動した helper が無い間はこちらを使う。daemon は直接起動をやり直し続け (数秒ごと、3 回続けて失敗したら 5 分ごと)、成功したらすぐ戻る |
+| corehid | launchd が helper を独立したジョブとして起動する。helper は daemon の root 専用ソケットにつなぎ、そこからレポートを受け取る |
 | vhid | Karabiner-DriverKit-VirtualHIDDevice の root 専用ソケット |
 
 ### ログイン画面
@@ -32,7 +31,7 @@
 | 画面 | 変換 |
 |---|---|
 | 再起動直後の FileVault のロック解除画面 | されない (macOS が起動する前なので、Karabiner を含めどのソフトでも無理) |
-| ログアウト後・ユーザー切り替え時のログイン画面 | される (vhid、または corehid が `via=daemon` のとき) |
+| ログアウト後・ユーザー切り替え時のログイン画面 | される |
 | ログイン後・画面ロック中 | される |
 
 ログイン画面ではアプリと入力ソースの条件は成り立たず、`shell:` などの実行もしない。
@@ -48,12 +47,19 @@
 
 ## セキュリティ
 
-- キー入力そのものを読むのは daemon と helper (どちらも root) だけ。`via=daemon` ではユーザーのプロセスを通らない
+- キー入力そのものを読むのは daemon と helper (どちらも root) だけ。ユーザーのプロセスを通らない
+- 仮想キーボードを作るために macOS が求める許可 (「Mac を制御する」) を持つのは helper だけ。macOS は、
+  デバイスを作るプロセスの「責任プロセス」にこの許可を求める。daemon が helper を起動すると、それは
+  全部のキーを読む daemon になってしまう。launchd に起動させれば helper 自身が責任プロセスになるので、
+  許可はレポートを流すだけのプログラムに付き、daemon に要るのは入力監視だけになる
 - daemon は、自分と**同じ署名** (designated requirement が一致し、hardened runtime 付き) のプログラムにしか
   キー入力の中継・シェル実行の依頼・最前面アプリの受け付けをしない。uid が同じだけの別のプロセスは、
   状態の確認・再読み込み・一時停止・再開しかできない。ほかのユーザー (root を除く) は接続を拒否する
-- helper は親プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめ、一致しなければ起動しない
-  (他のプログラムに仮想キーボード経由でキー入力を注入させないため)。helper の場所は設定から変えられない
+- helper は daemon からしかレポートを受け取らない。root しか書けないディレクトリにあるソケットにつなぎ、
+  その相手が root で動く正しい署名 (同じチーム・identifier・hardened runtime) のプロセスかを確かめる。
+  daemon の側も、root しか開けないソケットで、自分と同じ署名の root のプロセスにしかキー入力を渡さない。
+  他のプログラムは仮想キーボード経由でキー入力を注入することも、送られる内容を読むこともできない。
+  helper の場所は設定から変えられない
 - `explain` は自分のプロセスの中で打鍵をシミュレートする。実際の打鍵がどの rule に当たったかを daemon が
   返す手段は用意していない (打っている内容そのものの流出になるので)
 - `status` は押下中のキーそのものを返さない (数だけ)。ログにもキーは書かない (`KEY_REMAPPER_LOG=debug` のときを除く)

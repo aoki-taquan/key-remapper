@@ -76,9 +76,11 @@ there) and needs Input Monitoring and Accessibility for that path.
 
 corehid needs one more permission, and macOS shows no dialog for it. On macOS 27.3 and later, open
 System Settings > Privacy & Security > **System & App Protection Override**, click "+", add
-`/Library/Application Support/key-remapper/key-remapper`, and choose
-"Control Your Entire Mac and All Apps" (choosing individual apps is not enough). macOS checks this
-when the helper creates the virtual keyboard; without it `status` stays at `ready=false` and the log says
+`/Library/Application Support/key-remapper/key-remapper-vhid.app`, and choose
+"Control Your Entire Mac and All Apps" (choosing individual apps is not enough). This is the helper
+that owns the virtual keyboard, not key-remapper itself: the program that reads your keys does not
+get this permission. macOS checks it when the helper creates the virtual keyboard, and the helper
+tries again by itself within half a minute of being allowed; without it `status` stays at `ready=false` and the log says
 `cannot create HIDVirtualDevice`. The permission belongs to the signature, so switching between a signed
 release and your own `--sign` with a certificate of another kind means granting it (and Input Monitoring) again.
 
@@ -87,13 +89,16 @@ key-remapper doctor    # checks all of this, and says what to do about each prob
 key-remapper status
 ```
 
-`doctor` exits with 1 when something is broken. When the virtual keyboard cannot start, the agent also shows
-a notification once per login, because macOS itself stays silent.
+`doctor` exits with 1 when something is broken. When the virtual keyboard cannot start, a notification
+says so too (once per start of the daemon), because macOS itself stays silent.
+
+Upgrading from v0.3.x: there the permission was given to key-remapper itself. Add the helper as above, then
+remove the old `key-remapper` entry from that list; it is no longer used.
 
 | Field | Expected |
 |---|---|
 | `version` | The version you installed |
-| `output` | `corehid (via=daemon keyboard_ready=true ...)` or `vhid (...)`, and `ready=true` |
+| `output` | `corehid (keyboard_ready=true ...)` or `vhid (...)`, and `ready=true` |
 | `devices` | The keyboards you remap show `Seize` … `opened=true` |
 
 Physical keyboards are not seized until the virtual keyboard is ready, so you never lose input
@@ -215,11 +220,11 @@ The table below is for what it cannot tell you.
 | Symptom | What to check |
 |---|---|
 | `status` cannot connect | `sudo launchctl print system/com.a-taquan.key-remapper`, `/Library/Logs/key-remapper/daemon.log` |
-| Stays `ready=false` | corehid: if the log says `cannot create HIDVirtualDevice`, allow key-remapper under System & App Protection Override (section 4). Otherwise the `corehid:` / `corehid helper` lines in daemon.log (agent.log when `via=agent`). If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
+| Stays `ready=false` | corehid: if the log says `cannot create HIDVirtualDevice`, allow the helper under System & App Protection Override (section 4). Otherwise the `corehid:` / `corehid helper` lines in daemon.log, and `/Library/Logs/key-remapper/vhid.log`. If the helper is killed, check the profile (this Mac and certificate included, not expired) and run `install --sign` again. vhid: whether Karabiner's driver is enabled |
 | `opened=false` | Input Monitoring permission. Devices reopen automatically once allowed |
 | Keys are not remapped | `key-remapper check` for config errors, `key-remapper explain KEYS` for what the config does with them and why, `key-remapper monitor` for the key names that actually arrive |
-| Shows `via=agent` with `ready=true` | Root cannot create the virtual device on this system. Remapping works, but not at the login window |
 | You cannot type anymore | `left_control + spacebar + escape`. If that fails, use another keyboard or SSH: `sudo launchctl bootout system/com.a-taquan.key-remapper` |
+| A virtual keyboard stays after uninstalling by hand | The helper is its own job: `sudo launchctl bootout system/com.a-taquan.key-remapper.vhid` (`sudo key-remapper uninstall` removes both) |
 
 Starting with `KEY_REMAPPER_LOG=debug` logs every key you press (including passwords).
 Always turn it off and delete the log when you are done investigating.

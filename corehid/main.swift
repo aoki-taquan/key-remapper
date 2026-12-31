@@ -1,9 +1,12 @@
 // key-remapper-vhid: helper that creates a virtual keyboard/mouse with CoreHID's HIDVirtualDevice.
 //
-// Receives reports from key-remapper (daemon) on stdin and forwards them as-is to the virtual device.
-//   Input:  [type u8][length u16 LE][report]
+// launchd starts it (its own LaunchDaemon), so that macOS asks for the permission to create a virtual
+// keyboard for this helper alone and not for the program that reads the keys. It connects to the socket
+// of key-remapper (daemon), receives reports and forwards them as-is to the virtual device.
+//   daemon → helper: [type u8][length u16 LE][body]
+//           type 0 = init (vendor id u32 LE, product id u32 LE), sent first
 //           type 1..4 = keyboard reports (with report id), 5 = pointing
-//   Output (stdout, one line each): "ready keyboard" / "ready pointing" / "error ..."
+//   helper → daemon (one line each): "ready keyboard" / "ready pointing" / "error ..."
 //
 // Running it requires a provisioning profile with com.apple.developer.hid.virtual.device
 // approved by Apple (see build.sh).
@@ -12,17 +15,26 @@ import CoreHID
 import Foundation
 import Security
 
-func say(_ s: String) {
-    print(s)
-    fflush(stdout)
+let socketPath = "/var/run/key-remapper-vhid.sock"
+/// The connection to the daemon, once it has been verified
+nonisolated(unsafe) var daemon: Int32 = -1
+
+/// For the log only (launchd sends stderr to the log file)
+func log(_ s: String) {
+    FileHandle.standardError.write(Data((s + "\n").utf8))
 }
 
-func argValue(_ name: String, _ def: UInt32) -> UInt32 {
-    let a = CommandLine.arguments
-    if let i = a.firstIndex(of: name), i + 1 < a.count, let v = UInt32(a[i + 1]) {
-        return v
+/// A status line for the daemon (and the log)
+func say(_ s: String) {
+    log(s)
+    guard daemon >= 0 else { return }
+    let line = Array((s + "\n").utf8)
+    var sent = 0
+    while sent < line.count {
+        let n = line[sent...].withUnsafeBytes { write(daemon, $0.baseAddress, $0.count) }
+        if n <= 0 { return }
+        sent += n
     }
-    return def
 }
 
 // Keyboard: same report layout as Karabiner-DriverKit-VirtualHIDDevice
@@ -85,8 +97,9 @@ final class Delegate: HIDVirtualDeviceDelegate {
     }
 }
 
-// If anyone could launch this helper, any process could inject keystrokes through the virtual keyboard.
-// So verify that the parent process is key-remapper signed with a certificate from the same team as us.
+// Anyone who could feed this helper reports could inject keystrokes through the virtual keyboard.
+// The socket is in a directory only root can write to; on top of that, verify that the process on the
+// other end is root's key-remapper, signed with a certificate from the same team as us.
 func signingTeam(_ code: SecStaticCode) -> String? {
     var info: CFDictionary?
     guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
@@ -94,7 +107,28 @@ func signingTeam(_ code: SecStaticCode) -> String? {
     return dict[kSecCodeInfoTeamIdentifier as String] as? String
 }
 
-func parentIsTrusted() -> Bool {
+func connectToDaemon() -> Int32? {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return nil }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let path = Array(socketPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
+    let r = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    if r != 0 {
+        close(fd)
+        return nil
+    }
+    return fd
+}
+
+func peerIsTrusted(_ fd: Int32) -> Bool {
+    var uid: uid_t = 1, gid: gid_t = 1
+    guard getpeereid(fd, &uid, &gid) == 0, uid == 0 else { return false }
     var me: SecCode?
     guard SecCodeCopySelf([], &me) == errSecSuccess, let me else { return false }
     var staticMe: SecStaticCode?
@@ -103,73 +137,104 @@ func parentIsTrusted() -> Bool {
     let reqText = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"com.a-taquan.key-remapper\""
     var req: SecRequirement?
     guard SecRequirementCreateWithString(reqText as CFString, [], &req) == errSecSuccess, let req else { return false }
-    // Compare getppid() before and after to make sure the parent did not exit and have its PID reused during the check
-    let ppid = getppid()
-    guard ppid > 1 else { return false }
-    var parent: SecCode?
-    let attrs = [kSecGuestAttributePid: NSNumber(value: ppid)] as CFDictionary
-    guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &parent) == errSecSuccess, let parent else { return false }
-    guard SecCodeCheckValidity(parent, [], req) == errSecSuccess else { return false }
-    // The parent must also have hardened runtime (rejects a key-remapper with code injected via DYLD_*)
-    var parentStatic: SecStaticCode?
-    guard SecCodeCopyStaticCode(parent, [], &parentStatic) == errSecSuccess, let parentStatic else { return false }
+    // The audit token names the process itself, so a reused PID cannot stand in for it
+    var token = audit_token_t()
+    var len = socklen_t(MemoryLayout<audit_token_t>.size)
+    let solLocal: Int32 = 0, localPeerToken: Int32 = 0x006
+    guard getsockopt(fd, solLocal, localPeerToken, &token, &len) == 0,
+          Int(len) == MemoryLayout<audit_token_t>.size else { return false }
+    let tokenData = withUnsafeBytes(of: &token) { Data($0) }
+    var peer: SecCode?
+    let attrs = [kSecGuestAttributeAudit: tokenData] as CFDictionary
+    guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &peer) == errSecSuccess, let peer else { return false }
+    guard SecCodeCheckValidity(peer, [], req) == errSecSuccess else { return false }
+    // It must also have hardened runtime (rejects a key-remapper with code injected via DYLD_*)
+    var peerStatic: SecStaticCode?
+    guard SecCodeCopyStaticCode(peer, [], &peerStatic) == errSecSuccess, let peerStatic else { return false }
     var info: CFDictionary?
-    guard SecCodeCopySigningInformation(parentStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+    guard SecCodeCopySigningInformation(peerStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
           let d = info as? [String: Any], let f = d[kSecCodeInfoFlags as String] as? UInt32,
           f & 0x10000 != 0 else { return false }
-    return getppid() == ppid
+    return true
 }
 
 // Launch check used by install to verify the signature. If the provisioning profile or entitlement does not match,
 // macOS kills the process before it gets here (no virtual device is created)
 if CommandLine.arguments.contains("--probe") {
-    say("ok")
+    print("ok")
     exit(0)
 }
 
-if !parentIsTrusted() {
-    say("error refusing to start: parent process is not key-remapper signed with a certificate from the same team (reinstall with sudo key-remapper install --sign)")
+signal(SIGPIPE, SIG_IGN)
+
+// How long to stay before exiting after a failure. launchd starts us again, so this is the retry interval:
+// once the permission is granted in System Settings, the virtual keyboard comes up by itself
+let retryAfter = Duration.seconds(15)
+
+// The daemon may not be up yet (boot, or it is being restarted)
+var fd: Int32 = -1
+while true {
+    if let f = connectToDaemon() {
+        fd = f
+        break
+    }
+    try? await Task.sleep(for: .seconds(1))
+}
+if !peerIsTrusted(fd) {
+    log("error refusing to start: the process listening on \(socketPath) is not root's key-remapper signed with a certificate from the same team (reinstall with sudo key-remapper install)")
+    try? await Task.sleep(for: retryAfter)
     exit(1)
 }
+daemon = fd
 
-let vendorID = argValue("--vendor-id", 0x05AC)
-let productID = argValue("--product-id", 0x024F)
 let delegate = Delegate()
+var keyboard: HIDVirtualDevice?
+var pointing: HIDVirtualDevice?
 
-let kbProps = HIDVirtualDevice.Properties(
-    descriptor: Data(keyboardDescriptor),
-    vendorID: vendorID,
-    productID: productID,
-    transport: .virtual,
-    product: "key-remapper Virtual Keyboard"
-)
-guard let keyboard = HIDVirtualDevice(properties: kbProps) else {
-    // Two things make this fail: the entitlement is missing from the signature, or macOS denies the process that
-    // launched us (key-remapper) permission to post events. The second is decided without a dialog
-    say("error cannot create HIDVirtualDevice (keyboard). Allow /Library/Application Support/key-remapper/key-remapper in System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later; Accessibility before that). If it is allowed, the signature lacks the entitlement com.apple.developer.hid.virtual.device")
-    exit(1)
+@MainActor
+func start(vendorID: UInt32, productID: UInt32) async {
+    let kbProps = HIDVirtualDevice.Properties(
+        descriptor: Data(keyboardDescriptor),
+        vendorID: vendorID,
+        productID: productID,
+        transport: .virtual,
+        product: "key-remapper Virtual Keyboard"
+    )
+    guard let kb = HIDVirtualDevice(properties: kbProps) else {
+        // Two things make this fail: macOS has not been told to let this helper control the Mac (it decides
+        // that without a dialog), or the entitlement is missing from the signature
+        say("error cannot create HIDVirtualDevice (keyboard). Allow /Library/Application Support/key-remapper/key-remapper-vhid.app in System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later; Accessibility before that). If it is allowed, the signature lacks the entitlement com.apple.developer.hid.virtual.device")
+        try? await Task.sleep(for: retryAfter)
+        exit(1)
+    }
+    await kb.activate(delegate: delegate)
+    keyboard = kb
+    say("ready keyboard")
+
+    let ptProps = HIDVirtualDevice.Properties(
+        descriptor: Data(pointingDescriptor),
+        vendorID: vendorID,
+        productID: productID + 1,
+        transport: .virtual,
+        product: "key-remapper Virtual Pointing"
+    )
+    if let pt = HIDVirtualDevice(properties: ptProps) {
+        await pt.activate(delegate: delegate)
+        pointing = pt
+        say("ready pointing")
+    } else {
+        say("error cannot create HIDVirtualDevice (pointing)")
+    }
 }
-await keyboard.activate(delegate: delegate)
-say("ready keyboard")
 
-let ptProps = HIDVirtualDevice.Properties(
-    descriptor: Data(pointingDescriptor),
-    vendorID: vendorID,
-    productID: productID + 1,
-    transport: .virtual,
-    product: "key-remapper Virtual Pointing"
-)
-let pointing = HIDVirtualDevice(properties: ptProps)
-if let pointing {
-    await pointing.activate(delegate: delegate)
-    say("ready pointing")
-} else {
-    say("error cannot create HIDVirtualDevice (pointing)")
+func le32(_ d: Data, _ at: Int) -> UInt32 {
+    let b = [UInt8](d)
+    return UInt32(b[at]) | UInt32(b[at + 1]) << 8 | UInt32(b[at + 2]) << 16 | UInt32(b[at + 3]) << 24
 }
 
 var buf: [UInt8] = []
 do {
-    for try await b in FileHandle.standardInput.bytes {
+    for try await b in FileHandle(fileDescriptor: fd, closeOnDealloc: false).bytes {
         buf.append(b)
         while buf.count >= 3 {
             let len = Int(buf[1]) | (Int(buf[2]) << 8)
@@ -177,10 +242,19 @@ do {
             let kind = buf[0]
             let data = Data(buf[3..<(3 + len)])
             buf.removeFirst(3 + len)
+            guard let keyboard else {
+                // Nothing but the init frame is acceptable before the devices exist
+                guard kind == 0, data.count >= 8 else {
+                    say("error protocol: expected the init frame first")
+                    exit(1)
+                }
+                await start(vendorID: le32(data, 0), productID: le32(data, 4))
+                continue
+            }
             do {
                 if kind == 5 {
                     try await pointing?.dispatchInputReport(data: data, timestamp: SuspendingClock.now)
-                } else {
+                } else if kind >= 1 && kind <= 4 {
                     try await keyboard.dispatchInputReport(data: data, timestamp: SuspendingClock.now)
                 }
             } catch {
@@ -189,6 +263,7 @@ do {
         }
     }
 } catch {
-    say("error stdin: \(error)")
+    log("error socket: \(error)")
 }
+// The daemon went away: leave, so that the virtual devices disappear with it. launchd starts us again
 exit(0)

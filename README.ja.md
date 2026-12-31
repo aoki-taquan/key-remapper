@@ -73,7 +73,7 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
    `--sign` はその Mac のキーチェーンの証明書とプロファイルで署名してから入れる。
 
 4. **入力監視を許可して確かめる**: ダイアログが出たら許可する。macOS 27.3 以降で corehid を使うなら
-   System & App Protection Override にも key-remapper を追加する ([詳しく](docs/install.ja.md#4-許可して確かめる))。
+   System & App Protection Override に helper (`key-remapper-vhid.app`。key-remapper 本体ではない) を追加する ([詳しく](docs/install.ja.md#4-許可して確かめる))。
    `key-remapper status` で
    `ready=true` と、変換したいキーボードが `Seize` … `opened=true` になっていれば動いている
 
@@ -96,8 +96,9 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 
 ## セキュリティとプライバシー
 
-- vhid と corehid (`via=daemon`) では、キー入力を扱うのは daemon と helper (どちらも root) だけで、ユーザーの
-  プロセスを通らない (corehid の `via=agent` と standalone では、あなたの権限のプロセスが扱う)。
+- vhid と corehid では、キー入力を扱うのは daemon と helper (どちらも root) だけで、ユーザーの
+  プロセスを通らない (standalone では、あなたの権限のプロセスが扱う)。Mac を制御する許可を持つのは、
+  daemon から受け取ったものを流すだけの helper だけで、キー入力を読むプログラムは持たない。
   ログにも書かず (デバッグログを明示的に有効にしたときを除く)、ネットワークにも送らない。通信・解析・テレメトリはない
 - helper は親プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめ、一致しなければ起動しない。
   ほかのプログラムが仮想キーボード経由で入力を注入することはできない
