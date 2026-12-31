@@ -83,6 +83,30 @@ fn explain_simulates_without_a_daemon() {
     assert!(!o.status.success() && stderr(&o).contains("unknown key"));
 }
 
+/// The daemon reads the config through `__read-config` with HOME set to the user's home (launchd gives the
+/// daemon none): `~/` in `include` must follow HOME
+#[test]
+fn include_resolves_tilde_from_home() {
+    let d = std::env::temp_dir().join(format!("krm-home-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("home")).unwrap();
+    std::fs::write(d.join("home/part.toml"), "[layers.base]\na = \"b\"\n").unwrap();
+    let f = d.join("config.toml");
+    std::fs::write(&f, "include = [\"~/part.toml\"]\n").unwrap();
+    let read = |home: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_key-remapper"))
+            .arg("__read-config")
+            .arg(&f)
+            .env("HOME", home)
+            .output()
+            .unwrap()
+    };
+    let o = read(&d.join("home"));
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("[layers.base]"), "{}", stdout(&o));
+    assert!(!read(&d.join("elsewhere")).status.success());
+    std::fs::remove_dir_all(&d).ok();
+}
+
 /// A warning does not make `check` fail: the config works
 #[test]
 fn check_warns_about_dead_parts() {
