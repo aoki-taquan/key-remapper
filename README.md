@@ -113,6 +113,7 @@ See [docs/architecture.md](docs/architecture.md) for details.
 
 ```
 check / devices / monitor / keys      validate the config, list devices, show key names as you press, list key names
+init                                  print a starting config that names the keyboards connected now
 import-karabiner [PATH] [--profile NAME]
                                       convert karabiner.json (default ~/.config/karabiner/karabiner.json)
 status / reload / pause / resume      control the running instance

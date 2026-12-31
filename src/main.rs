@@ -6,6 +6,7 @@ mod daemon;
 mod doctor;
 mod engine;
 mod import;
+mod init;
 mod install;
 mod ipc;
 mod keys;
@@ -60,6 +61,7 @@ Configuration:
   devices   [--config PATH]        List connected devices and the settings that apply to each
   monitor                          Print the names of keys as you press them (for writing configs)
   keys                             List available key names
+  init                             Write a starting config for the keyboards connected now to stdout
   import-karabiner [PATH] [--profile NAME]
                                    Convert karabiner.json and write it to stdout
 
@@ -218,6 +220,10 @@ fn real_main() -> Result<()> {
                 println!("{:<32} {:#06x}:{:#06x}{alias}", k.name, k.usage.page, k.usage.id);
             }
             println!("\nModifier shorthands: cmd ctrl opt(alt) shift fn  (use right_cmd etc. for the right-hand side)");
+        }
+        "init" => {
+            args.done()?;
+            print!("{}", init::render(&macos::devices::list()));
         }
         "import-karabiner" => {
             let profile = args.take_value(&["--profile"])?;
