@@ -27,22 +27,44 @@ pub struct Opts {
     pub hold_ms: u64,
 }
 
-/// One step: keys pressed in order, the last one tapped, the rest released in reverse (`ctrl+shift+a`)
-fn parse_step(step: &str) -> Result<Vec<Usage>> {
-    let keys: Vec<Usage> = step
-        .split('+')
-        .map(|name| {
-            let name = name.trim();
-            // `cmd+a` reads like a rule's `from`: the short modifier names mean the left key
-            keys::lookup(name)
-                .or_else(|| keys::modifier_usage(name))
-                .ok_or_else(|| anyhow!("unknown key: {name} (`key-remapper keys` lists the names)"))
-        })
-        .collect::<Result<_>>()?;
-    if keys.is_empty() {
-        bail!("empty step");
+/// One argument of `explain`
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// `ctrl+shift+a`: keys pressed in order, held for --hold, released in reverse
+    Chord(Vec<Usage>),
+    /// `down:KEY` / `up:KEY`: one half of a key press, for exact timing
+    Down(Usage),
+    Up(Usage),
+    /// `150ms`: let time pass
+    Wait(u64),
+}
+
+fn key(name: &str) -> Result<Usage> {
+    let name = name.trim();
+    // `cmd+a` reads like a rule's `from`: the short modifier names mean the left key
+    keys::lookup(name)
+        .or_else(|| keys::modifier_usage(name))
+        .ok_or_else(|| anyhow!("unknown key: {name} (`key-remapper keys` lists the names)"))
+}
+
+fn parse_step(step: &str) -> Result<Step> {
+    if let Some(ms) = step.strip_suffix("ms")
+        && let Ok(ms) = ms.parse::<u64>()
+    {
+        // Longer than any timer in a config, and short enough that the simulation stays instant
+        if ms > 60_000 {
+            bail!("{step}: a wait can be at most 60000ms");
+        }
+        return Ok(Step::Wait(ms));
     }
-    Ok(keys)
+    if let Some(k) = step.strip_prefix("down:") {
+        return Ok(Step::Down(key(k)?));
+    }
+    if let Some(k) = step.strip_prefix("up:") {
+        return Ok(Step::Up(key(k)?));
+    }
+    let keys: Vec<Usage> = step.split('+').map(key).collect::<Result<_>>()?;
+    Ok(Step::Chord(keys))
 }
 
 /// The device the keys are typed on: one named in the config, or a keyboard that matches no name
@@ -86,8 +108,9 @@ struct Sim {
     e: Engine,
     now: u64,
     out: String,
-    /// Whether any output differed from the key that was pressed
     lines: usize,
+    /// Keys currently down, in the order pressed
+    down: Vec<Usage>,
 }
 
 impl Sim {
@@ -115,6 +138,10 @@ impl Sim {
     }
 
     fn key(&mut self, usage: Usage, down: bool) {
+        self.down.retain(|u| *u != usage);
+        if down {
+            self.down.push(usage);
+        }
         let outs = self.e.handle(In::Key { dev: DEV, usage, down }, self.now);
         let what = format!("{} {}", if down { "press  " } else { "release" }, usage.name());
         // A release with nothing to release is not worth a line
@@ -147,10 +174,11 @@ pub fn run(cfg: Config, steps: &[String], opts: &Opts) -> Result<String> {
     if steps.is_empty() {
         bail!(
             "usage: key-remapper explain KEYS... [--app BUNDLE_ID] [--input-source ID] [--device NAME] [--hold MS]\n\
-             KEYS is like a rule's `from`: `ctrl+a` holds Control and taps A. Several KEYS are typed one after another."
+             KEYS is like a rule's `from`: `ctrl+a` holds Control and taps A. Several KEYS are typed one after another.\n\
+             For exact timing: down:KEY, up:KEY and a wait such as 150ms (`down:spacebar 150ms h up:spacebar`)."
         );
     }
-    let parsed: Vec<Vec<Usage>> = steps.iter().map(|s| parse_step(s)).collect::<Result<_>>()?;
+    let parsed: Vec<Step> = steps.iter().map(|s| parse_step(s)).collect::<Result<_>>()?;
     let cfg = Arc::new(cfg);
     let info = device(&cfg, opts.device.as_deref())?;
     let mut e = Engine::new(cfg.clone());
@@ -183,17 +211,33 @@ pub fn run(cfg: Config, steps: &[String], opts: &Opts) -> Result<String> {
         now: 0,
         out: head,
         lines: 0,
+        down: Vec::new(),
     };
-    for keys in &parsed {
-        for k in keys {
-            sim.key(*k, true);
-            sim.wait(STEP_MS);
+    for step in &parsed {
+        match step {
+            Step::Chord(keys) => {
+                for k in keys {
+                    sim.key(*k, true);
+                    sim.wait(STEP_MS);
+                }
+                sim.wait(opts.hold_ms.saturating_sub(STEP_MS));
+                for k in keys.iter().rev() {
+                    sim.key(*k, false);
+                    sim.wait(STEP_MS);
+                }
+            }
+            // No gap is added around these: the waits written on the command line are the timing
+            Step::Down(k) => sim.key(*k, true),
+            Step::Up(k) => sim.key(*k, false),
+            Step::Wait(ms) => sim.wait(*ms),
         }
-        sim.wait(opts.hold_ms.saturating_sub(STEP_MS));
-        for k in keys.iter().rev() {
-            sim.key(*k, false);
-            sim.wait(STEP_MS);
-        }
+    }
+    // Keys left down by a `down:` without its `up:` would otherwise hide what a pending decision becomes
+    let held: Vec<Usage> = sim.down.clone();
+    if !held.is_empty() {
+        sim.wait(SETTLE_MS);
+        let names: Vec<String> = held.iter().map(|u| u.name()).collect();
+        let _ = writeln!(sim.out, "  (still held at the end: {})", names.join(", "));
     }
     sim.wait(SETTLE_MS);
     if sim.lines == 0 {
@@ -295,6 +339,47 @@ when = { app = ["@chat"] }
             .unwrap_or_else(|| panic!("{out}"));
         assert!(l.contains("ms later") && l.contains("layer nav"), "{out}");
         assert!(!out.contains("+spacebar"), "{out}");
+    }
+
+    /// The tapping term is 200 ms: the same keys, 150 ms and 250 ms apart
+    #[test]
+    fn exact_timing_decides_tap_or_hold() {
+        // Released before the term, with h pressed and released after the space bar: a tap, then h
+        let out = explain(&["down:spacebar", "150ms", "up:spacebar", "h"], opts());
+        assert!(line(&out, "release spacebar").contains("+spacebar -spacebar"), "{out}");
+        assert!(line(&out, "press   h").contains("+h"), "{out}");
+
+        // Held past the term before h: the nav layer
+        let out = explain(&["down:spacebar", "250ms", "h", "up:spacebar"], opts());
+        assert!(
+            out.lines()
+                .any(|l| l.contains("+left_arrow") && l.contains("layer nav")),
+            "{out}"
+        );
+        assert!(!out.contains("+spacebar"), "{out}");
+
+        // Just under the term, with h inside the hold: decided by the keys, not by time (the default mode
+        // waits for the term, so h is held back and both come out as taps on release)
+        let out = explain(&["down:spacebar", "50ms", "h", "up:spacebar"], opts());
+        assert!(!out.contains("+left_arrow"), "{out}");
+    }
+
+    #[test]
+    fn steps_parse() {
+        assert_eq!(parse_step("150ms").unwrap(), Step::Wait(150));
+        assert_eq!(parse_step("down:cmd").unwrap(), Step::Down(keys::LEFT_COMMAND));
+        assert_eq!(parse_step("up:a").unwrap(), Step::Up(keys::lookup("a").unwrap()));
+        assert!(matches!(parse_step("ctrl+a").unwrap(), Step::Chord(v) if v.len() == 2));
+        // A key whose name ends in "ms" is not a wait, and a wait needs a number
+        assert!(parse_step("xms").is_err());
+        assert!(parse_step("99999999ms").unwrap_err().to_string().contains("at most"));
+        assert!(parse_step("down:nope").is_err());
+    }
+
+    #[test]
+    fn a_key_left_down_is_reported() {
+        let out = explain(&["down:spacebar"], opts());
+        assert!(out.contains("still held at the end: spacebar"), "{out}");
     }
 
     #[test]
