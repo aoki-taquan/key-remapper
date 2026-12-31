@@ -73,8 +73,6 @@ While another user is at the console (fast user switching), devices are not seiz
 
 - Seizing a MacBook's built-in keyboard can break with OS changes (a macOS 26.4 beta temporarily
   broke every remapper, Karabiner included). Standalone mode still works in that case.
-- Modifier conditions that distinguish left and right (e.g. only with right ⌘) are not supported
-  (outputs can still specify `right_cmd`).
 - `text:` supports US-layout ASCII only.
 - Standalone mode cannot use per-keyboard conditions, media-key output, or work during Secure Input.
 

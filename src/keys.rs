@@ -349,6 +349,17 @@ impl Mods {
         })
     }
 
+    /// Like `parse`, and also the specific key when the name says which side: `right_cmd` is
+    /// (CMD, Some(RIGHT_COMMAND)), `cmd` is (CMD, None)
+    pub fn parse_sided(name: &str) -> Option<(Mods, Option<Usage>)> {
+        let n = name.trim().to_ascii_lowercase();
+        let m = Mods::parse(&n)?;
+        let side = (n.starts_with("left_") || n.starts_with("right_"))
+            .then(|| modifier_usage(&n))
+            .flatten();
+        Some((m, side))
+    }
+
     pub fn contains(self, o: Mods) -> bool {
         self.0 & o.0 == o.0
     }

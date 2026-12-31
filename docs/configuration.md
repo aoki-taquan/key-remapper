@@ -159,6 +159,9 @@ If you also want the launchd plists in your dotfiles, use the output of `key-rem
 - Conditional layers later in the file take priority over earlier ones.
 - `app` / `input_source` values are unanchored regexes. Unset variables compare as `"0"`.
 - `layer` / `not_layer` can be used in rules and combos, not in a `[layers.X] when`.
+- In a rule's `from`, a modifier named with a side (`right_cmd+a`, `left_shift+a`) must be that very key;
+  a name without a side (`cmd+a`) accepts either. The side is judged after `[[device_map]]`, so a key
+  mapped to `right_command` counts as the right one. `optional` ignores sides.
 - `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
 
 ## Saved state

@@ -98,6 +98,18 @@ fn mod_class_name(m: &str) -> String {
     }
 }
 
+/// A mandatory modifier of `from`: sided names stay as they are, the rest become the short class name
+fn mandatory_name(m: &str) -> String {
+    match m {
+        "left_gui" => "left_command".into(),
+        "right_gui" => "right_command".into(),
+        "left_alt" => "left_option".into(),
+        "right_alt" => "right_option".into(),
+        m if m.starts_with("left_") || m.starts_with("right_") => m.into(),
+        other => mod_class_name(other),
+    }
+}
+
 /// One element of a to array -> action string
 fn to_action(t: &Value, notes: &mut Vec<String>) -> Option<String> {
     if let Some(cmd) = t.get("shell_command").and_then(Value::as_str) {
@@ -388,9 +400,10 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
                 continue;
             };
             let fm = from.get("modifiers");
+            // Karabiner's "left_command" means the left key only, and so does ours in `from`: keep the side
             let mandatory: Vec<String> = mods_list(fm.and_then(|m| m.get("mandatory")))
                 .iter()
-                .map(|m| mod_class_name(m))
+                .map(|m| mandatory_name(m))
                 .collect();
             let optional: Vec<String> = mods_list(fm.and_then(|m| m.get("optional")))
                 .iter()
@@ -495,6 +508,26 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mandatory_modifiers_keep_their_side() {
+        assert_eq!(mandatory_name("left_command"), "left_command");
+        assert_eq!(mandatory_name("right_gui"), "right_command");
+        assert_eq!(mandatory_name("right_alt"), "right_option");
+        assert_eq!(mandatory_name("command"), "cmd");
+        assert_eq!(mandatory_name("shift"), "shift");
+        // Every name it produces is one `from` understands
+        for m in [
+            "left_command",
+            "right_gui",
+            "left_alt",
+            "right_shift",
+            "left_control",
+            "option",
+        ] {
+            assert!(crate::keys::Mods::parse_sided(&mandatory_name(m)).is_some(), "{m}");
+        }
+    }
 
     #[test]
     fn description_cannot_inject_config() {

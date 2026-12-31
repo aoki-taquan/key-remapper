@@ -156,6 +156,9 @@ launchd の plist も dotfiles で管理したい場合は `key-remapper install
 - 条件付きレイヤーは、ファイルの後ろにあるものほど優先される
 - `app` / `input_source` は前後を固定しない正規表現。未設定の変数は `"0"` として比べる
 - `layer` / `not_layer` は rule と combo で使える (`[layers.X] when` では使えない)
+- rule の `from` で左右を付けて書いた修飾キー (`right_cmd+a`、`left_shift+a`) は、そのキーそのものが
+  押されている必要がある。左右を付けない名前 (`cmd+a`) はどちらでもよい。左右は `[[device_map]]` の後で
+  判定するので、`right_command` に置き換えたキーは右として扱う。`optional` は左右を見ない
 - `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
 
 ## 状態の保存
