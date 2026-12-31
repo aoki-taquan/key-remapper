@@ -19,6 +19,10 @@ use crate::keys::{self, Mods, Usage};
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
+    /// Other files to read first (see `read_config_text`). By the time this is parsed they are already merged
+    /// in, and these are their resolved paths
+    #[serde(default)]
+    include: Vec<String>,
     #[serde(default)]
     settings: RawSettings,
     #[serde(default)]
@@ -452,6 +456,8 @@ impl Action {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub path: Option<PathBuf>,
+    /// Files merged into this config with `include` (watched for changes like the main file)
+    pub includes: Vec<PathBuf>,
     pub settings: Settings,
     pub devices: Vec<NamedDevice>,
     pub device_maps: Vec<DeviceMap>,
@@ -490,9 +496,115 @@ pub fn home_dir() -> PathBuf {
 /// Maximum config file size
 pub const MAX_CONFIG_BYTES: u64 = 1 << 20;
 
+/// Most files one config may include
+const MAX_INCLUDES: usize = 16;
+
+/// Sections that are lists: files add to them, in the order the files are read
+const LIST_SECTIONS: &[&str] = &["device_map", "mouse", "rule", "combo"];
+/// Sections whose entries are themselves tables that files may fill in together (`[layers.base]` in two files)
+const MERGED_ENTRIES: &[&str] = &["layers", "devices"];
+
+/// Add `src` to `dst`. Lists are joined; tables are merged; where both set the same value, `src` wins
+fn merge_tables(dst: &mut toml::Table, src: toml::Table) {
+    for (section, value) in src {
+        if section == "include" {
+            continue;
+        }
+        let is_list = LIST_SECTIONS.contains(&section.as_str());
+        match (dst.get_mut(&section), value) {
+            (Some(toml::Value::Array(a)), toml::Value::Array(b)) if is_list => a.extend(b),
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => {
+                let deep = MERGED_ENTRIES.contains(&section.as_str());
+                for (name, entry) in b {
+                    match (a.get_mut(&name), entry) {
+                        (Some(toml::Value::Table(x)), toml::Value::Table(y)) if deep => x.extend(y),
+                        (_, entry) => {
+                            a.insert(name, entry);
+                        }
+                    }
+                }
+            }
+            (_, value) => {
+                dst.insert(section, value);
+            }
+        }
+    }
+}
+
+/// Where an `include` entry points: absolute, `~/...`, or relative to the directory of the file naming it
+fn include_path(base: &Path, entry: &str) -> PathBuf {
+    if let Some(rest) = entry.strip_prefix("~/") {
+        home_dir().join(rest)
+    } else {
+        base.join(entry)
+    }
+}
+
+/// The text of a config: the file itself, or, if it has `include = [...]`, one TOML document with the
+/// included files merged in. Included files are read first, in order, then the file itself on top.
+/// The result lists the resolved paths under `include`, so whoever parses it knows which files to watch.
+///
+/// Every file goes through `read_file_text` (so the daemon reads them all with the user's privileges), and is
+/// checked on its own first, so that an error names the file and line it is in.
+pub fn read_config_text(path: &Path) -> Result<String> {
+    let text = read_file_text(path)?;
+    // Anything that is not a well-formed file with a list of strings under `include` is left to `parse`,
+    // which reports it with line numbers
+    let Ok(mut main) = toml::from_str::<toml::Table>(&text) else {
+        return Ok(text);
+    };
+    let Some(toml::Value::Array(list)) = main.get("include") else {
+        return Ok(text);
+    };
+    let Some(entries) = list
+        .iter()
+        .map(|v| v.as_str().map(String::from))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(text);
+    };
+    if entries.is_empty() {
+        return Ok(text);
+    }
+    if entries.len() > MAX_INCLUDES {
+        bail!("{}: too many included files (at most {MAX_INCLUDES})", path.display());
+    }
+    toml::from_str::<RawConfig>(&text).with_context(|| format!("Config error: {}", path.display()))?;
+    // Relative to where the file really is, so that a symlinked config finds its neighbours
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let base = real.parent().unwrap_or(Path::new("/")).to_path_buf();
+
+    let mut merged = toml::Table::new();
+    let mut resolved = Vec::new();
+    for entry in &entries {
+        let p = include_path(&base, entry);
+        let t = read_file_text(&p).with_context(|| format!("included from {}", path.display()))?;
+        let ctx = || format!("Config error: {} (included from {})", p.display(), path.display());
+        toml::from_str::<RawConfig>(&t).with_context(ctx)?;
+        let table: toml::Table = toml::from_str(&t).with_context(ctx)?;
+        if table.contains_key("include") {
+            bail!("{}: an included file cannot include other files", p.display());
+        }
+        merge_tables(&mut merged, table);
+        let shown = std::fs::canonicalize(&p).unwrap_or(p);
+        resolved.push(toml::Value::String(shown.display().to_string()));
+    }
+    main.remove("include");
+    merge_tables(&mut merged, main);
+    merged.insert("include".into(), toml::Value::Array(resolved));
+    let out = toml::to_string(&merged).context("cannot merge the included files")?;
+    if out.len() as u64 > MAX_CONFIG_BYTES {
+        bail!(
+            "{}: the config with its included files is too large (must be {MAX_CONFIG_BYTES} bytes or less)",
+            path.display()
+        );
+    }
+    Ok(out)
+}
+
 /// Reads only regular files, with a size limit. Opens with O_NONBLOCK and checks the file type so a
 /// FIFO or device file (/dev/zero etc.) cannot hang the process or exhaust memory
-pub fn read_config_text(path: &Path) -> Result<String> {
+fn read_file_text(path: &Path) -> Result<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new()
@@ -969,6 +1081,7 @@ pub fn parse(text: &str) -> Result<Config> {
 
     Ok(Config {
         path: None,
+        includes: raw.include.iter().map(PathBuf::from).collect(),
         settings,
         devices,
         device_maps,
@@ -1090,6 +1203,9 @@ impl Config {
     pub fn summary(&self) -> String {
         use std::fmt::Write;
         let mut s = String::new();
+        for p in &self.includes {
+            let _ = writeln!(s, "include: {}", p.display());
+        }
         let st = &self.settings;
         let _ = writeln!(
             s,
@@ -1342,6 +1458,141 @@ mod tests {
         // Sides mean nothing for optional modifiers, which only say what else may be held
         let c = parse("[[rule]]\nfrom = \"a\"\noptional = [\"right_shift\"]\nto = \"b\"\n").unwrap();
         assert_eq!(c.rules[0].optional, Mods::SHIFT);
+    }
+
+    /// A fresh directory with the given files; returns its (canonical) path
+    fn files(tag: &str, list: &[(&str, &str)]) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("krm-inc-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, text) in list {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn a_config_without_include_is_read_as_it_is() {
+        let text = "# comment\n[layers.base]\na = \"b\"   # kept, spacing and all\ninclude_me = \"c\"\n";
+        let d = files("plain", &[("config.toml", text), ("empty.toml", "include = []\n")]);
+        assert_eq!(read_config_text(&d.join("config.toml")).unwrap(), text);
+        assert_eq!(read_config_text(&d.join("empty.toml")).unwrap(), "include = []\n");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn include_merges_files_in_order_with_the_main_file_last() {
+        let d = files(
+            "merge",
+            &[
+                (
+                    "config.toml",
+                    r#"
+include = ["devices.toml", "sub/keys.toml"]
+[settings]
+tapping_term_ms = 111
+[layers.base]
+b = "m"
+[[rule]]
+from = "ctrl+c"
+to = "c"
+[app_groups]
+apps = ['^main$']
+"#,
+                ),
+                (
+                    "devices.toml",
+                    "[devices.kb]\nvendor_id = 1\nproduct_id = 2\n[settings]\ntapping_term_ms = 300\ncombo_term_ms = 77\n",
+                ),
+                ("sub", ""),
+            ],
+        );
+        std::fs::remove_file(d.join("sub")).unwrap();
+        std::fs::create_dir(d.join("sub")).unwrap();
+        std::fs::write(
+            d.join("sub/keys.toml"),
+            r#"
+[layers.base]
+a = "x"
+b = "i"
+[layers.nav]
+h = "left_arrow"
+[[rule]]
+from = "ctrl+a"
+to = "a"
+[app_groups]
+apps = ['^included$']
+[devices.kb]
+pointing = true
+"#,
+        )
+        .unwrap();
+        let c = load(&d.join("config.toml")).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(c.includes, vec![d.join("devices.toml"), d.join("sub/keys.toml")]);
+        // Settings: the main file wins, and what only an included file sets is kept
+        assert_eq!((c.settings.tapping_term_ms, c.settings.combo_term_ms), (111, 77));
+        // A device and a layer defined across files are filled in together
+        assert_eq!(c.devices.len(), 1);
+        assert!(c.devices[0].pointing && c.devices[0].vendor_id == Some(1));
+        let base = &c.layers[0];
+        assert_eq!(base.bindings.len(), 2);
+        assert!(
+            matches!(&base.bindings[&keys::lookup("b").unwrap()], Action::Keys { key, .. } if *key == keys::lookup("m"))
+        );
+        assert_eq!(c.layers.len(), 2);
+        // Lists are joined in reading order: included rules first
+        let from: Vec<String> = c.rules.iter().map(|r| r.key.name()).collect();
+        assert_eq!(from, ["a", "c"]);
+        // Other values are replaced, not joined
+        assert_eq!(c.summary().matches("include: ").count(), 2);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn include_errors_name_the_file() {
+        let d = files(
+            "errors",
+            &[
+                ("missing.toml", "include = [\"nope.toml\"]\n"),
+                ("syntax.toml", "include = [\"bad-syntax.toml\"]\n"),
+                ("bad-syntax.toml", "[layers.base]\na = \n"),
+                ("unknown.toml", "include = [\"bad-field.toml\"]\n"),
+                ("bad-field.toml", "[settings]\nno_such_setting = 1\n"),
+                ("nested.toml", "include = [\"inner.toml\"]\n"),
+                ("inner.toml", "include = [\"bad-field.toml\"]\n"),
+                ("semantic.toml", "include = [\"bad-key.toml\"]\n"),
+                ("bad-key.toml", "[layers.base]\na = \"no_such_key\"\n"),
+                ("many.toml", &format!("include = [{}]\n", "\"x.toml\", ".repeat(17))),
+            ],
+        );
+        let err = |f: &str| format!("{:#}", load(&d.join(f)).unwrap_err());
+        assert!(err("missing.toml").contains("nope.toml"), "{}", err("missing.toml"));
+        let e = err("syntax.toml");
+        assert!(e.contains("bad-syntax.toml") && e.contains("line 2"), "{e}");
+        let e = err("unknown.toml");
+        assert!(e.contains("bad-field.toml") && e.contains("no_such_setting"), "{e}");
+        assert!(err("nested.toml").contains("cannot include other files"));
+        assert!(err("semantic.toml").contains("no_such_key"));
+        assert!(err("many.toml").contains("too many"));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// dotfiles: ~/.config/key-remapper/config.toml is a symlink, and the included files sit next to the real file
+    #[test]
+    fn include_is_relative_to_the_real_file() {
+        let d = files(
+            "symlink",
+            &[
+                ("real.toml", "include = [\"part.toml\"]\n"),
+                ("part.toml", "[layers.base]\na = \"b\"\n"),
+            ],
+        );
+        std::fs::create_dir(d.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(d.join("real.toml"), d.join("elsewhere/config.toml")).unwrap();
+        let c = load(&d.join("elsewhere/config.toml")).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(c.layers[0].bindings.len(), 1);
+        assert_eq!(c.includes, vec![d.join("part.toml")]);
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

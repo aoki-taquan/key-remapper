@@ -154,6 +154,26 @@ ln -s ~/dotfiles/key-remapper/config.toml ~/.config/key-remapper/config.toml
 If you also want the launchd plists in your dotfiles, use the output of `key-remapper install --print`
 (the binary the daemon runs must live in a root-owned location, so leave placing it to `install`).
 
+## Splitting the config into files
+
+```toml
+include = ["devices.toml", "layers/nav.toml", "~/dotfiles/key-remapper/work.toml"]
+```
+
+`include` goes at the top of the main file, before the first `[section]`. The files are read in the order
+listed, and the main file is applied on top:
+
+- Paths are relative to the main file (to the real file, if it is a symlink); `~/` and absolute paths work too.
+- `[[rule]]`, `[[combo]]`, `[[device_map]]` and `[[mouse]]` are joined in reading order, so an included
+  file's rules are tried before the main file's.
+- A layer or a device defined in several files is filled in by all of them (`[layers.base]` can be split).
+- Anything else set twice takes the value from the file read later; the main file is last.
+- An included file cannot include others, and at most 16 files can be included.
+
+Saving an included file reloads the config, like saving the main one. An error names the file it is in.
+One catch: if a newly added include is broken, the previous config stays in use and that new file is not
+watched yet, so after fixing it save the main file again (or run `key-remapper reload`).
+
 ## Notes
 
 - Conditional layers later in the file take priority over earlier ones.
