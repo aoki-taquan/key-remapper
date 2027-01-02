@@ -1,6 +1,7 @@
 #![allow(non_upper_case_globals)]
 
 mod agent;
+mod approve;
 mod config;
 mod daemon;
 mod doctor;
@@ -74,6 +75,8 @@ Configuration:
 Control the running instance:
   status [--json]                  Show state (layers, variables, devices); --json for scripts
   doctor [--json]                  Check the installation and permissions, and say how to fix what is wrong
+  approve                          Show the commands in the config that are not approved, so do not run;
+                                   with sudo, approve them (daemon mode)
   reload                           Reload the config (also happens automatically on save)
   pause / resume                   Pause / resume
 
@@ -281,6 +284,10 @@ fn real_main() -> Result<()> {
                 std::process::exit(1);
             }
         }
+        "approve" => {
+            args.done()?;
+            approve::run(&cfg_path, explicit.is_some())?;
+        }
         "reload" | "pause" | "resume" => {
             let msg = match cmd.as_str() {
                 "reload" => ipc::Msg::Reload,
@@ -345,6 +352,8 @@ fn real_main() -> Result<()> {
                 Err(e) => println!("refused: {e}"),
             }
         }
+        // For checking by hand what the daemon sees: whether a password is being typed somewhere
+        "__secure-input" => println!("{}", macos::secure_input()),
         "__read-config" => {
             let path = args.rest.first().map(PathBuf::from).unwrap_or(cfg_path);
             print!("{}", config::read_config_text(&path)?);

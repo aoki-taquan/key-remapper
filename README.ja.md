@@ -90,7 +90,8 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 - root の LaunchDaemon が物理デバイスを占有して変換し、`HIDVirtualDevice` を持つ小さな署名済み helper に
   HID レポートを渡す
 - ユーザーごとの LaunchAgent が最前面アプリと入力ソースを daemon に知らせ、`shell:` / `open:` / `notify:`
-  をユーザーの権限で実行する
+  をユーザーの権限で実行する。コマンドは管理者が承認したものだけを実行する (`sudo key-remapper approve`)。
+  設定は、あなたのどのプログラムからでも書き換えられるファイルだからである
 
 詳しくは [docs/architecture.ja.md](docs/architecture.ja.md)。
 

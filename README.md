@@ -93,7 +93,9 @@ physical keyboard/mouse ─(seize)→ daemon (root) ─stdin→ helper (root, Co
 - A root LaunchDaemon seizes the physical devices, runs the remapping engine, and sends HID
   reports to a small signed helper app that owns the `HIDVirtualDevice`s.
 - A per-user LaunchAgent tells the daemon the frontmost app and input source, and runs
-  `shell:` / `open:` / `notify:` actions with the user's privileges.
+  `shell:` / `open:` / `notify:` actions with the user's privileges. Commands run only once an
+  administrator has approved them (`sudo key-remapper approve`), since the config is a file any program
+  of yours can rewrite.
 
 See [docs/architecture.md](docs/architecture.md) for details.
 

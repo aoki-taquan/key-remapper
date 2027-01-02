@@ -46,6 +46,26 @@ pub fn console_gate(allowed: &[u32], console: Option<u32>, root_only: bool) -> (
     (present, ok)
 }
 
+/// Which commands may run (see approve.rs). Read again every time the config is loaded
+static GATE: Mutex<Option<crate::approve::Gate>> = Mutex::new(None);
+/// Whether the user has been told, since the config was last loaded, that a command was held back
+static TOLD_UNAPPROVED: AtomicBool = AtomicBool::new(false);
+const UNAPPROVED_NOTICE: &str =
+    "A command in the config is not approved, so it was not run. See `key-remapper approve` in a terminal.";
+
+fn load_gate(cfg: &Config) {
+    let gate = crate::approve::Gate::new(cfg, crate::approve::load(std::path::Path::new(crate::approve::PATH)));
+    if !gate.pending.is_empty() {
+        // Counts only: command contents stay out of the log
+        log!(
+            "{} command(s) in the config are not approved and will not run (`key-remapper approve` lists them)",
+            gate.pending.len()
+        );
+    }
+    *GATE.lock().unwrap() = Some(gate);
+    TOLD_UNAPPROVED.store(false, Ordering::SeqCst);
+}
+
 const OUTPUT_PROBLEM_NOTICE: &str = "The virtual keyboard could not start, so keys are not remapped. Run `key-remapper doctor` in a terminal to see what to allow.";
 
 pub fn dev_ctx(cfg: &Config, info: &DeviceInfo) -> DevCtx {
@@ -97,7 +117,7 @@ fn make_output(cfg: &Config) -> Result<Box<dyn Output>> {
 /// The config is read by a child process running with the user's privileges. Following a user-supplied
 /// path (symlink) as root could leak the contents of root-only files into the log.
 /// A time limit guards against reads that never finish (FIFOs etc.)
-fn user_loader(uid: Option<u32>) -> runtime::Loader {
+pub fn user_loader(uid: Option<u32>) -> runtime::Loader {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -186,6 +206,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         );
     }
     let out = make_output(&cfg)?;
+    load_gate(&cfg);
 
     // The root daemon cannot show the dialog (the agent does). Only register in the list
     let perms = macos::check_permissions(true, false);
@@ -206,11 +227,36 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     *server_slot.borrow_mut() = Some(server.clone());
 
     let notify_server = server.clone();
+    let held_log = Arc::new(std::sync::atomic::AtomicU64::new(0));
     Runtime::install("daemon", cfg_path, cfg.clone(), out, move |o| {
         if let Some((kind, arg)) = runtime::effect_parts(o) {
             if !USER_PRESENT.load(Ordering::SeqCst) {
                 log!("At the login window; not running {kind}");
                 return;
+            }
+            // Commands (not notifications) run only if an administrator approved them, and never while
+            // a password is being typed: the config is a file any program of the user can rewrite
+            if !matches!(o, crate::engine::Out::Notify(_)) {
+                let approved = GATE.lock().unwrap().as_ref().is_none_or(|g| g.allows(o));
+                if !approved {
+                    ipc::log_rate_limited(&held_log, || format!("Not running {kind}: the command is not approved"));
+                    if !TOLD_UNAPPROVED.swap(true, Ordering::SeqCst) {
+                        let msg = Msg::Effect {
+                            kind: "notify".into(),
+                            arg: UNAPPROVED_NOTICE.into(),
+                        };
+                        if server.broadcast("agent", &msg) == 0 {
+                            TOLD_UNAPPROVED.store(false, Ordering::SeqCst);
+                        }
+                    }
+                    return;
+                }
+                if macos::secure_input() {
+                    ipc::log_rate_limited(&held_log, || {
+                        format!("Not running {kind}: secure keyboard entry is on (a password is being typed)")
+                    });
+                    return;
+                }
             }
             let n = server.broadcast(
                 "agent",
@@ -232,6 +278,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
         }
         rt.set_on_reload(|rt| {
             let cfg = rt.engine.config().clone();
+            load_gate(&cfg);
             let c2 = cfg.clone();
             for (dev, info, grab) in hid::regrab(move |i| c2.grab(i)) {
                 if grab != Grab::Ignore {
@@ -384,6 +431,7 @@ pub fn handle_ipc(rt: &mut Runtime, server: &Server, ev: ServerEvent) {
         Msg::Status => {
             let mut status = runtime::status_json(rt);
             status["agent"] = agent_json(*AGENT_STATE.lock().unwrap(), std::time::Instant::now());
+            status["unapproved"] = serde_json::json!(GATE.lock().unwrap().as_ref().map(|g| g.pending.clone()));
             server.send(id, &Msg::StatusReply { status })
         }
         Msg::Reload => {

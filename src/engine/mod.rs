@@ -40,12 +40,24 @@ pub enum In {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
-    Key { usage: Usage, down: bool },
-    Repeat { usage: Usage },
-    Pointer { dx: i32, dy: i32, v: i32, h: i32 },
+    Key {
+        usage: Usage,
+        down: bool,
+    },
+    Repeat {
+        usage: Usage,
+    },
+    Pointer {
+        dx: i32,
+        dy: i32,
+        v: i32,
+        h: i32,
+    },
     Shell(String),
     Open(String),
     Notify(String),
+    /// settings.on_layer_change, as the shell command to run (the layer names are set in front of it)
+    Hook(String),
     Reload,
     Exit(String),
 }
@@ -507,7 +519,7 @@ impl Engine {
             .collect();
         let base = self.cfg.layers.first().map_or("base", |l| l.name.as_str());
         names.push(base);
-        self.outs.push(Out::Shell(format!(
+        self.outs.push(Out::Hook(format!(
             "export KEY_REMAPPER_LAYER={} KEY_REMAPPER_LAYERS={}; {cmd}",
             quote(names[0]),
             quote(&names.join(","))

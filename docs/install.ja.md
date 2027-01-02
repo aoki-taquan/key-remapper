@@ -208,6 +208,10 @@ Developer ID の秘密鍵は特定のアプリ用に絞れず、持っていれ�
 署名済みの Release と自分の `--sign` を行き来する場合は、自分の証明書が同じチームのものでなければ取り直しになる。
 `key-remapper status` の `version` が、動いているものとコマンドの版が違えば知らせる。
 
+インストールは、その時点の設定にあるコマンド (`shell:`・`open:`・`on_layer_change`) の承認も兼ねる。
+あとから足したコマンドは、`sudo key-remapper approve` を実行するまで何もしない
+([configuration.ja.md](configuration.ja.md#補足))。
+
 ## アンインストール
 
 ```sh

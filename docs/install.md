@@ -214,6 +214,10 @@ Input Monitoring permission is kept; moving between a signed release and your ow
 if your certificate belongs to the same team. `key-remapper status` tells you when the running version
 differs from the command's version.
 
+Installing also approves the commands (`shell:`, `open:`, `on_layer_change`) the config has at that
+moment. One added later does nothing until you run `sudo key-remapper approve`
+([configuration.md](configuration.md#notes)).
+
 ## Uninstalling
 
 ```sh
