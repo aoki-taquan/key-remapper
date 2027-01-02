@@ -51,7 +51,7 @@ static GATE: Mutex<Option<crate::approve::Gate>> = Mutex::new(None);
 /// Whether the user has been told, since the config was last loaded, that a command was held back
 static TOLD_UNAPPROVED: AtomicBool = AtomicBool::new(false);
 const UNAPPROVED_NOTICE: &str =
-    "A command in the config is not approved, so it was not run. See `key-remapper approve` in a terminal.";
+    "Command not run: not approved. See `key-remapper approve`.";
 
 fn load_gate(cfg: &Config) {
     let gate = crate::approve::Gate::new(cfg, crate::approve::load(std::path::Path::new(crate::approve::PATH)));
