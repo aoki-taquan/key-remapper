@@ -23,6 +23,17 @@ key-remapper は物理キーボードを占有 (seize) して、変換したキ�
 
 ## 2. 入れる
 
+### Homebrew で
+
+```sh
+brew install aoki-taquan/tap/key-remapper
+```
+
+下の Release と同じ署名済みのものが入り、`key-remapper` に PATH が通る。続きは手順 3 から。Homebrew は
+root のサービスを登録できないので、`sudo key-remapper install` は自分で実行する。`brew upgrade` のたびにも
+もう一度実行する (動いているのは `/Library/Application Support/key-remapper` の下の写しなので)。
+`brew uninstall` の前には `sudo key-remapper uninstall` を実行する。
+
 ### Release から (Rust 不要)
 
 ```sh

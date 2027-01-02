@@ -23,6 +23,17 @@ If you are unsure and already have Karabiner's driver, start with vhid and move 
 
 ## 2. Install
 
+### With Homebrew
+
+```sh
+brew install aoki-taquan/tap/key-remapper
+```
+
+This installs the same signed release as below and puts `key-remapper` on your PATH. Go on with step 3:
+Homebrew cannot register the root services, so `sudo key-remapper install` is still yours to run, and again
+after each `brew upgrade` (what runs is a copy under `/Library/Application Support/key-remapper`). Before
+`brew uninstall`, run `sudo key-remapper uninstall`.
+
 ### From a Release (no Rust needed)
 
 ```sh
