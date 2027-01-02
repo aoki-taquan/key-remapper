@@ -22,6 +22,11 @@ use crate::runtime::{self, Runtime};
 type Known = (DeviceInfo, Vec<(u64, u64)>);
 
 fn hid_mapping(cfg: &Config, d: &DeviceInfo) -> Vec<(u64, u64)> {
+    // An ignored keyboard is kept in the list with nothing mapped, so that a reload which stops ignoring
+    // it (or starts to) is applied without replugging
+    if cfg.is_ignored(d) {
+        return Vec::new();
+    }
     let mut v: Vec<(u64, u64)> = cfg
         .device_mapping(d)
         .into_iter()
@@ -31,7 +36,58 @@ fn hid_mapping(cfg: &Config, d: &DeviceInfo) -> Vec<(u64, u64)> {
     v
 }
 
+/// Exists while hidutil mappings of ours are applied. Found at start, it means the last run did not get
+/// to revert them (crash, kill)
+fn hidutil_marker() -> PathBuf {
+    ipc::standalone_socket().with_file_name("hidutil-applied")
+}
+
+/// Forget the keys held through the event tap: their releases were or may have been missed (the tap was
+/// off, or a password field took the keyboard), and a modifier or layer would stay on otherwise
+fn release_tap_keys(why: &str) {
+    runtime::with(|rt| {
+        let outs = rt.engine.remove_device(0);
+        rt.apply(outs);
+    });
+    log!("Released held keys: {why}");
+}
+
+/// Only one instance remaps: two would each remap what the other sends
+fn only_instance() -> bool {
+    use std::os::fd::AsRawFd;
+    if std::os::unix::net::UnixStream::connect(ipc::DAEMON_SOCKET).is_ok() {
+        log!("The daemon is running, so standalone mode does not start (`key-remapper uninstall` removes either)");
+        return false;
+    }
+    let path = ipc::standalone_socket().with_file_name("standalone.lock");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+    {
+        Ok(f) => {
+            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                log!("Standalone mode is already running; not starting a second one");
+                return false;
+            }
+            // Held until the process ends
+            std::mem::forget(f);
+            true
+        }
+        // Without a lock file there is nothing to check against
+        Err(_) => true,
+    }
+}
+
 pub fn run(cfg_path: PathBuf) -> Result<()> {
+    if !only_instance() {
+        // Exit code 0: launchd does not start it again
+        return Ok(());
+    }
     runtime::install_signals();
     log!(
         "key-remapper {} standalone started (config: {})",
@@ -65,6 +121,9 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
                 for (d, m) in k2.borrow_mut().values_mut() {
                     let nm = hid_mapping(&cfg, d);
                     if *m != nm {
+                        if !nm.is_empty() {
+                            let _ = std::fs::write(hidutil_marker(), "");
+                        }
                         a2.send(d.clone(), nm.clone());
                         *m = nm;
                     }
@@ -78,10 +137,16 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
                             let _ = devices::hidutil_apply(d, &[]);
                         }
                     }
+                    let _ = std::fs::remove_file(hidutil_marker());
                     log!("Reverted hidutil mappings");
                 }
             });
         });
+        // The last run left its mappings behind: clear them on keyboards this config maps nothing for
+        let stale = hidutil_marker().exists();
+        if stale {
+            log!("The last run did not revert its hidutil mappings; resetting them");
+        }
         // Do not seize (Ignore); only use connect notifications
         hid::start(
             |_| Grab::Ignore,
@@ -94,13 +159,16 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
                     let Some(cfg) = runtime::with(|rt| rt.engine.config().clone()) else {
                         return;
                     };
-                    if !info.is_keyboard || cfg.is_ignored(&info) {
+                    if !info.is_keyboard {
                         return;
                     }
                     let m = hid_mapping(&cfg, &info);
                     // Nothing to map: leave the keyboard alone, it may carry a mapping the user set with
-                    // hidutil themselves
+                    // hidutil themselves (unless what it carries is ours, left by a run that was killed)
                     if !m.is_empty() {
+                        let _ = std::fs::write(hidutil_marker(), "");
+                    }
+                    if !m.is_empty() || stale {
                         applier.send(info.clone(), m.clone());
                     }
                     known.borrow_mut().insert(dev, (info, m));
@@ -126,7 +194,21 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
 
     // Frontmost app and input source
     let mut last: Option<(Option<String>, Option<String>)> = None;
+    let (mut ticks, mut secure) = (0u32, false);
     macos::add_timer(0.05, move || {
+        // macOS shows no key to the tap while a password field has the keyboard, releases included
+        ticks = ticks.wrapping_add(1);
+        if ticks.is_multiple_of(5) {
+            let now = macos::secure_input();
+            if now != secure {
+                secure = now;
+                release_tap_keys(if now {
+                    "secure keyboard entry began"
+                } else {
+                    "secure keyboard entry ended"
+                });
+            }
+        }
         let now = (macos::frontmost_bundle_id(), macos::input_source_id());
         if last.as_ref() != Some(&now) {
             runtime::with(|rt| {
@@ -141,6 +223,12 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
 
     // Event tap
     let perms = macos::check_permissions(true, true);
+    let missing = |p: &macos::Permissions| {
+        format!(
+            "no key reaches key-remapper: allow {exe} under Accessibility and Input Monitoring (now: Accessibility={}, Input Monitoring={})",
+            p.accessibility, p.input_monitoring
+        )
+    };
     if !perms.accessibility || !perms.input_monitoring {
         log!(
             "Missing permissions (Accessibility={}, Input Monitoring={}).\n  Allow the following in System Settings > Privacy & Security: {exe}\n  It starts automatically once allowed.",
@@ -151,13 +239,19 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
     let tap_ok = Rc::new(RefCell::new(install()));
     if *tap_ok.borrow() {
         log!("event tap started");
+    } else {
+        *crate::output::cgevent::INPUT_PROBLEM.lock().unwrap() = Some(missing(&perms));
     }
     let mut tick = 0u64;
     macos::add_timer(1.0, move || {
         tick += 1;
         if !*tap_ok.borrow() && tick.is_multiple_of(3) && install() {
             *tap_ok.borrow_mut() = true;
+            *crate::output::cgevent::INPUT_PROBLEM.lock().unwrap() = None;
             log!("Permissions confirmed; started the event tap");
+        }
+        if *tap_ok.borrow() && macos::tap_missed_events() {
+            release_tap_keys("the event tap was off for a moment");
         }
     });
 

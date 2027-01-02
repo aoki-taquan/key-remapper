@@ -110,6 +110,8 @@ pub struct Facts {
     pub bin_signature: Option<Signature>,
     pub helper_signature: Option<Signature>,
     pub daemon_registered: bool,
+    /// Standalone mode's LaunchAgent
+    pub standalone_registered: bool,
     /// The helper's own launchd job
     pub helper_registered: bool,
     /// The running instance's status, or why it could not be reached
@@ -150,6 +152,12 @@ fn gather(cfg_path: &Path, explicit_config: bool) -> Facts {
         helper_signature: helper.exists().then(|| signature(&helper)),
         daemon_registered: Path::new("/Library/LaunchDaemons")
             .join(format!("{LABEL_DAEMON}.plist"))
+            .exists(),
+        standalone_registered: crate::config::home_dir()
+            .join(format!(
+                "Library/LaunchAgents/{}.plist",
+                crate::install::LABEL_STANDALONE
+            ))
             .exists(),
         helper_registered: crate::install::helper_plist_path().exists(),
         status,
@@ -195,6 +203,19 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
                 .fix("If it keeps stopping, read /Library/Logs/key-remapper/daemon.log")
                 .fix(format!("({})", f.status_error.replace('\n', " "))),
         ),
+        None if f.standalone_registered => out.push(
+            check(
+                Level::Fail,
+                "running",
+                "standalone mode is registered but does not answer",
+            )
+            .fix("It stays stopped after the emergency exit. Start it again:")
+            .fix(format!(
+                "  launchctl kickstart gui/$(id -u)/{}",
+                crate::install::LABEL_STANDALONE
+            ))
+            .fix("If it keeps stopping, read ~/Library/Logs/key-remapper/standalone.log"),
+        ),
         None => out.push(
             check(Level::Fail, "running", "key-remapper is not installed as a service")
                 .fix("Register it: `sudo key-remapper install` (or `key-remapper install --standalone`)"),
@@ -202,7 +223,7 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
     }
 
     // ---- Files and signatures (not used by standalone mode) ----
-    if !standalone {
+    if !standalone && (f.daemon_registered || !f.standalone_registered) {
         if !f.bin_installed {
             out.push(
                 check(Level::Fail, "installation", format!("{bin} is missing")).fix("Run `sudo key-remapper install`"),
@@ -317,6 +338,11 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
                 .fix("Karabiner-DriverKit-VirtualHIDDevice is not running.")
                 .fix("Install Karabiner-Elements (or the driver alone) and allow its system extension,")
                 .fix("or use the built-in virtual keyboard: backend = \"corehid\"");
+        } else if output.starts_with("cgevent") {
+            c = c
+                .fix(format!("Standalone mode has no event tap: {problem}"))
+                .fix("System Settings > Privacy & Security > Accessibility, and > Input Monitoring")
+                .fix("It starts by itself a few seconds after both are allowed.");
         } else if !problem.is_empty() {
             c = c.fix(format!("The helper says: {problem}"));
         } else {
@@ -497,6 +523,7 @@ mod tests {
             bin_signature: signed("TEAM"),
             helper_signature: signed("TEAM"),
             daemon_registered: true,
+            standalone_registered: false,
             helper_registered: true,
             status: Some(json!({
                 "mode": "daemon",
@@ -665,6 +692,41 @@ mod tests {
             c.iter().any(|c| c.title == "keyboards" && c.detail.contains("waiting")),
             "{c:?}"
         );
+    }
+
+    #[test]
+    fn standalone_without_its_event_tap() {
+        let mut f = healthy();
+        set(&mut f, "/mode", json!("standalone"));
+        set(&mut f, "/output", json!("cgevent"));
+        set(&mut f, "/ready", json!(false));
+        set(
+            &mut f,
+            "/problem",
+            json!("no key reaches key-remapper: allow /x under Accessibility"),
+        );
+        let checks = diagnose(&f);
+        assert_eq!(level_of(&checks, "virtual keyboard"), Level::Fail);
+        let fix = checks
+            .iter()
+            .find(|c| c.title == "virtual keyboard")
+            .unwrap()
+            .fix
+            .join("\n");
+        assert!(fix.contains("Accessibility") && fix.contains("/x"), "{fix}");
+    }
+
+    #[test]
+    fn standalone_that_stopped() {
+        let mut f = healthy();
+        (f.status, f.daemon_registered, f.standalone_registered) = (None, false, true);
+        (f.bin_installed, f.helper_installed) = (false, false);
+        let checks = diagnose(&f);
+        assert_eq!(level_of(&checks, "running"), Level::Fail);
+        let fix = checks.iter().find(|c| c.title == "running").unwrap().fix.join("\n");
+        assert!(fix.contains("launchctl kickstart"), "{fix}");
+        // It does not use the system-wide installation, so its absence is not a finding
+        assert!(checks.iter().all(|c| c.title != "installation"), "{checks:?}");
     }
 
     #[test]

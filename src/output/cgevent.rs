@@ -8,6 +8,10 @@ use crate::keys::{self, Usage};
 use crate::macos::MAGIC;
 use crate::macos::ffi::*;
 
+/// Why no key reaches standalone mode (no event tap), if that is so. The output itself always works, but
+/// `status` and `doctor` ask the output whether keys are being remapped, and without the tap none is
+pub static INPUT_PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 #[derive(Default)]
 pub struct CgEvent {
     pressed: BTreeSet<Usage>,
@@ -69,7 +73,11 @@ impl Output for CgEvent {
     }
 
     fn ready(&self) -> bool {
-        true
+        INPUT_PROBLEM.lock().unwrap().is_none()
+    }
+
+    fn problem(&self) -> Option<String> {
+        INPUT_PROBLEM.lock().unwrap().clone()
     }
 
     fn key(&mut self, usage: Usage, down: bool) {

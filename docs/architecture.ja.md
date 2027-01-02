@@ -117,7 +117,11 @@
 - MacBook 内蔵キーボードの占有は OS の変更で壊れうる (macOS 26.4 のベータで一時的に
   Karabiner 含め全滅した前例がある)。そのときは standalone に切り替えれば動く
 - `text:` は ASCII のみ。US 配列か JIS 配列 (`text_layout`) のキーを押す
-- standalone モードでは、キーボードごとの条件・メディアキー等の出力・Secure Input 中の動作が使えない
+- standalone モードでは、キーボードごとの条件・メディアキー等の出力・Secure Input 中の動作が使えない。
+  パスワード欄がキーボードを取った時点で押していたキーは離したことにする (離したことが見えないため)。
+  standalone の `[[device_map]]` は hidutil の置き換えで、同じキーボードに自分で設定したものを上書きする。
+  standalone が強制終了されると次の起動まで残り、次の起動時に戻す。daemon が動いている間と、
+  すでに standalone が動いている間は、standalone は起動しない
 
 ## ソースの構成
 

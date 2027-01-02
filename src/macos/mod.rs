@@ -150,6 +150,7 @@ thread_local! {
 extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: CGEventType, ev: CGEventRef, _: *mut c_void) -> CGEventRef {
     if ty == kCGEventTapDisabledByTimeout || ty == kCGEventTapDisabledByUserInput {
         crate::log!("event tap was disabled; re-enabling (type={ty:#x})");
+        TAP_LOST.store(true, std::sync::atomic::Ordering::SeqCst);
         TAP_PORT.with(|p| {
             if let Some(port) = *p.borrow() {
                 unsafe { CGEventTapEnable(port, true) };
@@ -171,6 +172,25 @@ extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: CGEventType, ev: CGEvent
             ev
         }
     }
+}
+
+/// The tap was off for a while, so key releases may have been missed
+static TAP_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the tap missed events since the last call. Also turns it back on if macOS turned it off
+/// without saying so. Call from the thread the tap was installed on
+pub fn tap_missed_events() -> bool {
+    let mut lost = TAP_LOST.swap(false, std::sync::atomic::Ordering::SeqCst);
+    TAP_PORT.with(|p| {
+        if let Some(port) = *p.borrow()
+            && !unsafe { CGEventTapIsEnabled(port) }
+        {
+            crate::log!("event tap is off; turning it back on");
+            unsafe { CGEventTapEnable(port, true) };
+            lost = true;
+        }
+    });
+    lost
 }
 
 pub const TAP_KEYS: CGEventMask = mask(kCGEventKeyDown) | mask(kCGEventKeyUp) | mask(kCGEventFlagsChanged);
