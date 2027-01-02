@@ -56,7 +56,8 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
    | vhid | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (Karabiner-Elements に入っている) |
    | standalone | なし (キーボードごとの条件・メディアキー・Secure Input 中は使えない) |
 
-2. **入れる**: [Release](https://github.com/aoki-taquan/key-remapper/releases) の tarball (Rust 不要)、
+2. **入れる**: `brew install aoki-taquan/tap/key-remapper`、
+   [Release](https://github.com/aoki-taquan/key-remapper/releases) の tarball (Rust 不要)、
    またはソースから `make install`
 
 3. **設定を置いて登録する** (Karabiner-Elements は終了しておく)

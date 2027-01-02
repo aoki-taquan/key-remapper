@@ -58,8 +58,9 @@ Guides: [installation](docs/install.md), [configuration](docs/configuration.md),
    | vhid | [Karabiner-DriverKit-VirtualHIDDevice](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice) (shipped with Karabiner-Elements) |
    | standalone | Nothing (no per-keyboard conditions, media keys, or Secure Input support) |
 
-2. **Install**: the tarball from [Releases](https://github.com/aoki-taquan/key-remapper/releases)
-   (no Rust needed), or `make install` from source.
+2. **Install**: `brew install aoki-taquan/tap/key-remapper`, or the tarball from
+   [Releases](https://github.com/aoki-taquan/key-remapper/releases) (no Rust needed), or `make install`
+   from source.
 
 3. **Put a config in place and register** (quit Karabiner-Elements first)
 
