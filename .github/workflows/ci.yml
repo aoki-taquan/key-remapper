@@ -82,6 +82,6 @@ jobs:
           toolchain: stable
       # Built from crates.io by cargo, with its lock file, rather than through one more third-party action
       - name: install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --locked --version 0.23.0
       - name: cargo audit
         run: cargo audit --deny warnings

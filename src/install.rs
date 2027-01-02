@@ -510,20 +510,24 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         }
         println!("plist: {}", path.display());
     }
-    // Installing is an administrator's decision about this config: the commands it runs now are approved.
-    // Later additions need `sudo key-remapper approve` (see approve.rs)
+    // The first install approves what the config runs; later ones leave the list alone (see approve.rs)
     if !standalone {
         let cfg_file = config
             .map(Path::to_path_buf)
             .unwrap_or_else(|| user.home.join(".config/key-remapper/config.toml"));
         let approved = crate::daemon::user_loader(Some(user.uid))(&cfg_file)
-            .and_then(|c| crate::approve::approve_config(&c, Path::new(crate::approve::PATH)));
+            .and_then(|c| crate::approve::at_install(&c, Path::new(crate::approve::PATH)));
         match approved {
-            Ok((added, _)) if !added.is_empty() => {
-                println!("Approved the commands the config runs (later additions need `sudo key-remapper approve`):");
-                added.iter().for_each(|a| println!("  {a}"));
+            Ok((added, waiting)) => {
+                if !added.is_empty() {
+                    println!("Approved what the config runs (later additions need `sudo key-remapper approve`):");
+                    added.iter().for_each(|a| println!("  {a}"));
+                }
+                if !waiting.is_empty() {
+                    println!("Not approved, so these in the config do not run (`sudo key-remapper approve`):");
+                    waiting.iter().for_each(|a| println!("  {a}"));
+                }
             }
-            Ok(_) => {}
             Err(e) => eprintln!(
                 "warning: could not read the config to approve the commands it runs: {e:#}\n  Once it loads, run `sudo key-remapper approve`"
             ),

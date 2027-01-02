@@ -212,13 +212,15 @@ watched yet, so after fixing it save the main file again (or run `key-remapper r
   virtual machines, remote desktops and games that do their own remapping. The switch happens between key
   presses: if the app changes while a key is held, the old behavior lasts until every key is up. The
   emergency exit still works. `key-remapper status` says when it is in effect.
-- In daemon mode, `shell:`, `open:` and `on_layer_change` run only the commands an administrator
-  approved. `sudo key-remapper install` approves the ones the config has then; after adding or changing
-  one, run `sudo key-remapper approve` (without `sudo` it lists what is waiting). Until then the key does
-  nothing and `key-remapper doctor` says so. The config is a file any program of yours can rewrite, and
-  this is what keeps such a program from using your keys to run commands of its choosing
-  ([why](architecture.md#security)). Adding or renaming a layer asks for `on_layer_change` again.
-  Commands are also not run while a password field has the focus (Secure Keyboard Entry).
+- In daemon mode, `shell:`, `open:`, `notify:` and `on_layer_change` happen only if an administrator
+  approved that command or text. The first `sudo key-remapper install` approves what the config has
+  then. After adding or changing one, run `sudo key-remapper approve`: it shows what is new and asks
+  (`--yes` skips the question; without `sudo` it only lists what is waiting). Until then the key does
+  nothing and `key-remapper doctor` says so. Installing again does not approve anything. The config is
+  a file any program of yours can rewrite, and this is what keeps such a program from using your keys
+  to run commands of its choosing ([why](architecture.md#security)). Adding or renaming a layer asks
+  for `on_layer_change` again. None of these happens while a password field has the focus (Secure
+  Keyboard Entry).
 - `on_layer_change` runs its command through `sh -c`, with your privileges (by the agent, like `shell:`),
   each time the set of layers switched on by keys changes: held (`layer:`), one-shot and toggled ones.
   `KEY_REMAPPER_LAYER` holds the top layer and `KEY_REMAPPER_LAYERS` all of them, top first, ending with the

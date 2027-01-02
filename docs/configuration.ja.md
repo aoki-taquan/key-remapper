@@ -209,13 +209,15 @@ include したファイルを保存しても、本体と同じように自動で
   置き換える仮想マシン、リモートデスクトップ、ゲーム向け。切り替わるのはキーを押していない瞬間で、
   キーを押している間にアプリが変わった場合は、全部のキーを離すまで前の動作が続く。非常口は効く。
   効いている間は `key-remapper status` に表示される
-- daemon モードでは、`shell:`・`open:`・`on_layer_change` は管理者が承認したコマンドだけを実行する。
-  `sudo key-remapper install` がその時点の設定にあるものを承認する。コマンドを足したり変えたりしたら
-  `sudo key-remapper approve` を実行する (`sudo` なしだと、承認待ちの一覧を表示する)。それまでそのキーは
-  何もせず、`key-remapper doctor` がその旨を表示する。設定はあなたのどのプログラムからでも書き換えられる
-  ファイルなので、そういうプログラムがあなたの打鍵で好きなコマンドを走らせるのを防ぐための決まり
-  ([理由](architecture.ja.md#セキュリティ))。レイヤーを足したり名前を変えたりすると、`on_layer_change` の
-  承認がもう一度要る。パスワード欄にフォーカスがある間 (Secure Keyboard Entry) もコマンドは実行しない
+- daemon モードでは、`shell:`・`open:`・`notify:`・`on_layer_change` は、管理者がそのコマンドや文面を
+  承認した場合にだけ行う。最初の `sudo key-remapper install` がその時点の設定にあるものを承認する。
+  足したり変えたりしたら `sudo key-remapper approve` を実行する。増えたものを表示して確認を求める
+  (`--yes` で確認を省く。`sudo` なしだと、承認待ちを表示するだけ)。それまでそのキーは何もせず、
+  `key-remapper doctor` がその旨を表示する。インストールし直しても、新しく承認されるものはない。
+  設定はあなたのどのプログラムからでも書き換えられるファイルなので、そういうプログラムがあなたの打鍵で
+  好きなコマンドを走らせるのを防ぐための決まり ([理由](architecture.ja.md#セキュリティ))。レイヤーを
+  足したり名前を変えたりすると、`on_layer_change` の承認がもう一度要る。パスワード欄にフォーカスがある間
+  (Secure Keyboard Entry) は、どれも行わない
 - `on_layer_change` のコマンドは、キーで切り替えたレイヤー (押している間の `layer:`、one-shot、toggle) の
   組が変わるたびに、`sh -c` であなたの権限で実行する (`shell:` と同じく agent が実行する)。
   `KEY_REMAPPER_LAYER` にいちばん上のレイヤー、`KEY_REMAPPER_LAYERS` に全部を上から順に、最後を base

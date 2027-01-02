@@ -233,12 +233,14 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
                 log!("At the login window; not running {kind}");
                 return;
             }
-            // Commands (not notifications) run only if an administrator approved them, and never while
-            // a password is being typed: the config is a file any program of the user can rewrite
-            if !matches!(o, crate::engine::Out::Notify(_)) {
-                let approved = GATE.lock().unwrap().as_ref().is_none_or(|g| g.allows(o));
+            // What the config asks for runs only if an administrator approved it, and never while a
+            // password is being typed: the config is a file any program of the user can rewrite.
+            // That includes notifications (their text could name the key). Our own notices always pass
+            if !matches!(o, crate::engine::Out::Notice(_)) {
+                // No list loaded means nothing is approved
+                let approved = GATE.lock().unwrap().as_ref().is_some_and(|g| g.allows(o));
                 if !approved {
-                    ipc::log_rate_limited(&held_log, || format!("Not running {kind}: the command is not approved"));
+                    ipc::log_rate_limited(&held_log, || format!("Not running {kind}: not approved"));
                     if !TOLD_UNAPPROVED.swap(true, Ordering::SeqCst) {
                         let msg = Msg::Effect {
                             kind: "notify".into(),
