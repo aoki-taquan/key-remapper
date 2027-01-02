@@ -81,6 +81,34 @@ pub fn console_uid() -> Option<u32> {
     }
 }
 
+/// Whether an app has Secure Keyboard Entry on, which is how macOS marks a password being typed
+/// (password fields, Terminal's "Secure Keyboard Entry", password managers). macOS records the process
+/// that asked for it in the console session's entry of the I/O Registry, which root can read too
+pub fn secure_input() -> bool {
+    use core_foundation::array::CFArray;
+    use core_foundation::base::{CFGetTypeID, CFType, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    unsafe {
+        let root = ffi::IORegistryGetRootEntry(ffi::kIOMainPortDefault);
+        let key = CFString::new("IOConsoleUsers");
+        let r = ffi::IORegistryEntryCreateCFProperty(root, key.as_concrete_TypeRef(), std::ptr::null(), 0);
+        ffi::IOObjectRelease(root);
+        if r.is_null() {
+            return false;
+        }
+        let Some(users) = CFType::wrap_under_create_rule(r).downcast::<CFArray>() else {
+            return false;
+        };
+        let pid = CFString::new("kCGSSessionSecureInputPID");
+        users.iter().any(|u| {
+            let p = *u;
+            !p.is_null()
+                && CFGetTypeID(p) == CFDictionary::<CFString, CFType>::type_id()
+                && CFDictionary::<CFString, CFType>::wrap_under_get_rule(p as _).contains_key(&pid)
+        })
+    }
+}
+
 // ---- Frontmost app and input source ------------------------------------------
 
 pub fn frontmost_bundle_id() -> Option<String> {
@@ -348,4 +376,13 @@ pub fn main_queue<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> MainSe
 
 pub fn run() {
     CFRunLoop::run_current();
+}
+
+#[cfg(test)]
+mod tests {
+    /// Reads the I/O Registry for real: whatever the answer, it must not crash on what it finds there
+    #[test]
+    fn secure_input_can_be_read() {
+        let _ = super::secure_input();
+    }
 }

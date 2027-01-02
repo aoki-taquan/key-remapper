@@ -383,6 +383,19 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
         }
     }
 
+    // Commands in the config that no administrator approved are held back (daemon mode only)
+    let unapproved = s.get("unapproved").and_then(Value::as_array).map_or(0, Vec::len);
+    if unapproved > 0 {
+        out.push(
+            check(
+                Level::Warn,
+                "commands",
+                format!("{unapproved} in the config are not approved, so they do not run"),
+            )
+            .fix("See them with `key-remapper approve`, and approve them with `sudo key-remapper approve`"),
+        );
+    }
+
     if s.pointer("/engine/paused").and_then(Value::as_bool) == Some(true) {
         out.push(
             check(
@@ -491,6 +504,7 @@ mod tests {
                 "ready": true,
                 "problem": null,
                 "network_denied": true,
+                "unapproved": [],
                 "config": "/x/config.toml",
                 "agent": { "connected": true, "input_monitoring": true },
                 "engine": { "paused": false },
@@ -621,6 +635,14 @@ mod tests {
         let r = report_json(&diagnose(&f));
         assert_eq!(r["ok"], true);
         assert!(r["checks"].as_array().unwrap().iter().any(|c| c["level"] == "warn"));
+    }
+
+    #[test]
+    fn unapproved_commands() {
+        assert!(diagnose(&healthy()).iter().all(|c| c.title != "commands"));
+        let mut f = healthy();
+        set(&mut f, "/unapproved", json!(["shell:say a"]));
+        assert_eq!(level_of(&diagnose(&f), "commands"), Level::Warn);
     }
 
     #[test]

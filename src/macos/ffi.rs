@@ -177,6 +177,7 @@ unsafe extern "C" {
     pub fn IOServiceGetMatchingServices(main_port: u32, matching: CFDictionaryRef, existing: *mut IoIterator) -> i32;
     pub fn IOIteratorNext(iterator: IoIterator) -> IoObject;
     pub fn IOObjectRelease(object: IoObject) -> i32;
+    pub fn IORegistryGetRootEntry(main_port: u32) -> IoObject;
     pub fn IORegistryEntryCreateCFProperty(
         entry: IoObject,
         key: CFStringRef,

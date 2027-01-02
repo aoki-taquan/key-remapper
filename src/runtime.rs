@@ -214,7 +214,7 @@ impl Runtime {
     pub fn apply(&mut self, outs: Vec<Out>) {
         for o in send_to_output(self.out.as_mut(), outs) {
             match o {
-                Out::Shell(_) | Out::Open(_) | Out::Notify(_) => (self.effects)(&o),
+                Out::Shell(_) | Out::Open(_) | Out::Notify(_) | Out::Hook(_) => (self.effects)(&o),
                 Out::Reload => self.reload_requested = true,
                 Out::Exit(reason) => self.exit_requested = Some(reason),
                 _ => {}
@@ -458,7 +458,7 @@ pub fn exec_effect(kind: &str, arg: &str) {
 
 pub fn effect_parts(o: &Out) -> Option<(&'static str, String)> {
     match o {
-        Out::Shell(s) => Some(("shell", s.clone())),
+        Out::Shell(s) | Out::Hook(s) => Some(("shell", s.clone())),
         Out::Open(s) => Some(("open", s.clone())),
         Out::Notify(s) => Some(("notify", s.clone())),
         _ => None,

@@ -69,6 +69,22 @@ While another user is at the console (fast user switching), devices are not seiz
   network access" is then enforced by macOS and not only promised by the code. It is a fence against
   sending keystrokes out, not a full sandbox (files and processes stay reachable to root as before).
   `doctor` reports whether it is in place.
+- **The config file is as powerful as the permissions key-remapper holds.** It is a file of yours: any
+  program you run can rewrite it, and it is reloaded on save. Whoever can write it can change what your
+  keys do, including making them type something else. What it cannot do by itself is learn which keys
+  you press, and two rules keep it that way in daemon mode:
+  - A command (`shell:`, `open:`, `on_layer_change`) runs only if an administrator approved that exact
+    command. The list is a file only root can write; `sudo key-remapper install` approves what the
+    config has at that moment and `sudo key-remapper approve` what was added since. Without this, a
+    rewritten config could give every key a command of its own and so report each key, password fields
+    included, to a program macOS never allowed to read the keyboard. `on_layer_change` is told the layer
+    names, so it is approved together with them.
+  - No command runs while macOS has Secure Keyboard Entry on (a password field has the focus).
+
+  A script that an approved command runs can still be replaced by the same programs; they could already
+  run code as you, and the script is not told which key was pressed. Standalone mode has no root side
+  and neither rule: there everything runs as you, and macOS itself hides keys from it during secure
+  entry.
 - `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
   key press matched, because that would be a stream of what is being typed.
 - `status` never returns the keys being pressed (only a count). Keys are never logged (except with
@@ -97,6 +113,7 @@ While another user is at the console (fast user switching), devices are not seiz
 - `src/macos/` — IOHIDDevice seizing, event taps, run loop, TIS/NSWorkspace, code-signature checks
 - `src/output/` — virtual keyboards (vhid / corehid) and CGEvent
 - `src/daemon.rs` `src/agent.rs` `src/standalone.rs` — run modes
+- `src/approve.rs` — the administrator-approved list of commands the config may run
 - `src/runtime.rs` — glue between engine and output, config reloading, state saving
 - `src/ipc.rs` — daemon / agent / CLI communication (never carries keystrokes)
 - `src/install.rs` `src/sign.rs` — launchd registration and per-Mac signing

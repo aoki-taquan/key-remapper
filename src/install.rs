@@ -94,11 +94,11 @@ fn plist(label: &str, args: &[String], log: &Path, keep_alive_on_success: bool) 
     )
 }
 
-struct User {
-    uid: u32,
+pub struct User {
+    pub uid: u32,
     gid: u32,
     name: String,
-    home: PathBuf,
+    pub home: PathBuf,
 }
 
 fn user_by_uid(uid: u32) -> Option<User> {
@@ -117,7 +117,7 @@ fn user_by_uid(uid: u32) -> Option<User> {
 }
 
 /// The invoking user when run via sudo, otherwise the current user
-fn target_user() -> Result<User> {
+pub fn target_user() -> Result<User> {
     let uid = std::env::var("SUDO_UID")
         .ok()
         .and_then(|u| u.parse().ok())
@@ -509,6 +509,25 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))?;
         }
         println!("plist: {}", path.display());
+    }
+    // Installing is an administrator's decision about this config: the commands it runs now are approved.
+    // Later additions need `sudo key-remapper approve` (see approve.rs)
+    if !standalone {
+        let cfg_file = config
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| user.home.join(".config/key-remapper/config.toml"));
+        let approved = crate::daemon::user_loader(Some(user.uid))(&cfg_file)
+            .and_then(|c| crate::approve::approve_config(&c, Path::new(crate::approve::PATH)));
+        match approved {
+            Ok((added, _)) if !added.is_empty() => {
+                println!("Approved the commands the config runs (later additions need `sudo key-remapper approve`):");
+                added.iter().for_each(|a| println!("  {a}"));
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!(
+                "warning: could not read the config to approve the commands it runs: {e:#}\n  Once it loads, run `sudo key-remapper approve`"
+            ),
+        }
     }
     let gui = format!("gui/{}", user.uid);
     if standalone {
