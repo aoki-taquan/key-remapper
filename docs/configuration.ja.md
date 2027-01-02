@@ -215,7 +215,7 @@ include したファイルを保存しても、本体と同じように自動で
   キーを押している間にアプリが変わった場合は、全部のキーを離すまで前の動作が続く。非常口は効く。
   効いている間は `key-remapper status` に表示される
 - daemon モードでは、`shell:`・`open:`・`notify:`・`on_layer_change` は、管理者がそのコマンドや文面を
-  承認した場合にだけ行う。最初の `sudo key-remapper install` がその時点の設定にあるものを承認する。
+  承認した場合にだけ行う。最初の `sudo key-remapper install` がその時点の設定にあるものを承認するか尋ねる。
   足したり変えたりしたら `sudo key-remapper approve` を実行する。増えたものを表示して確認を求める
   (`--yes` で確認を省く。`sudo` なしだと、承認待ちを表示するだけ)。それまでそのキーは何もせず、
   `key-remapper doctor` がその旨を表示する。インストールし直しても、新しく承認されるものはない。

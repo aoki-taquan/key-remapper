@@ -214,10 +214,10 @@ Input Monitoring permission is kept; moving between a signed release and your ow
 if your certificate belongs to the same team. `key-remapper status` tells you when the running version
 differs from the command's version.
 
-The first install approves what the config runs or shows (`shell:`, `open:`, `notify:`,
-`on_layer_change`). Installing again approves nothing: one added later does nothing until you run
-`sudo key-remapper approve` ([configuration.md](configuration.md#notes)). When coming from 0.3.x this
-install is the first one.
+The first install shows what the config runs or shows (`shell:`, `open:`, `notify:`,
+`on_layer_change`) and asks whether to approve it. Installing again approves nothing: one added later does
+nothing until you run `sudo key-remapper approve` ([configuration.md](configuration.md#notes)). When coming
+from 0.3.x this install is the first one, and so is one after `uninstall`, which removes the list.
 
 If you manage the plists yourself from `install --print`: since 0.4.0 there are three. The helper has a
 LaunchDaemon of its own (`com.a-taquan.key-remapper.vhid`), and without it the virtual keyboard never

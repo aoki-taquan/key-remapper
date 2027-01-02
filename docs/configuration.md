@@ -218,8 +218,8 @@ tries again every few seconds, so fixing the file is enough.
   presses: if the app changes while a key is held, the old behavior lasts until every key is up. The
   emergency exit still works. `key-remapper status` says when it is in effect.
 - In daemon mode, `shell:`, `open:`, `notify:` and `on_layer_change` happen only if an administrator
-  approved that command or text. The first `sudo key-remapper install` approves what the config has
-  then. After adding or changing one, run `sudo key-remapper approve`: it shows what is new and asks
+  approved that command or text. The first `sudo key-remapper install` asks whether to approve what the
+  config has then. After adding or changing one, run `sudo key-remapper approve`: it shows what is new and asks
   (`--yes` skips the question; without `sudo` it only lists what is waiting). Until then the key does
   nothing and `key-remapper doctor` says so. Installing again does not approve anything. The config is
   a file any program of yours can rewrite, and this is what keeps such a program from using your keys

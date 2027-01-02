@@ -515,17 +515,22 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         let cfg_file = config
             .map(Path::to_path_buf)
             .unwrap_or_else(|| user.home.join(".config/key-remapper/config.toml"));
-        let approved = crate::daemon::user_loader(Some(user.uid))(&cfg_file)
-            .and_then(|c| crate::approve::at_install(&c, Path::new(crate::approve::PATH)));
+        let approved = crate::daemon::user_loader(Some(user.uid))(&cfg_file).and_then(|c| {
+            crate::approve::at_install(&c, Path::new(crate::approve::PATH), |items| {
+                println!("The config runs these from keys. They run only once approved:");
+                items.iter().for_each(|a| println!("  {}", crate::approve::shown(a)));
+                // No terminal, or no answer: not approved, and the text below says how to approve later
+                crate::approve::confirm("Approve them? [y/N] ").unwrap_or(false)
+            })
+        });
         match approved {
             Ok((added, waiting)) => {
                 if !added.is_empty() {
-                    println!("Approved what the config runs (later additions need `sudo key-remapper approve`):");
-                    added.iter().for_each(|a| println!("  {a}"));
+                    println!("Approved. Later additions need `sudo key-remapper approve`.");
                 }
                 if !waiting.is_empty() {
                     println!("Not approved, so these in the config do not run (`sudo key-remapper approve`):");
-                    waiting.iter().for_each(|a| println!("  {a}"));
+                    waiting.iter().for_each(|a| println!("  {}", crate::approve::shown(a)));
                 }
             }
             Err(e) => eprintln!(

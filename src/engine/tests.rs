@@ -805,6 +805,19 @@ fn config_reload_releases_everything() {
 }
 
 #[test]
+fn a_layer_report_that_did_not_get_through_is_sent_again() {
+    let mut t = T::new(HOOK);
+    assert!(
+        t.e.rehook().iter().any(|o| matches!(o, Out::Hook(_))),
+        "base only is reported too"
+    );
+    assert!(
+        t.e.rehook().iter().any(|o| matches!(o, Out::Hook(_))),
+        "and again if asked again"
+    );
+}
+
+#[test]
 fn status_says_nothing_that_depends_on_a_key() {
     // Anyone can ask for the status, so a layer, a variable or a held key must not show in it
     let mut t = T::new(

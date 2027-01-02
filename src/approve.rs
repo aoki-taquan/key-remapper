@@ -168,7 +168,7 @@ pub fn run(cfg_path: &Path, explicit: bool, yes: bool) -> Result<()> {
             Ok(list) if list.is_empty() => println!("Nothing is waiting for approval."),
             Ok(list) => {
                 println!("Not approved, so these do not run:");
-                list.iter().for_each(|w| println!("  {w}"));
+                list.iter().for_each(|w| println!("  {}", shown(w)));
                 println!("\nTo approve them: sudo key-remapper approve");
             }
         }
@@ -202,11 +202,11 @@ pub fn run(cfg_path: &Path, explicit: bool, yes: bool) -> Result<()> {
     }
     if !dropped.is_empty() {
         println!("No longer in the config, so no longer approved:");
-        dropped.iter().for_each(|a| println!("  {a}"));
+        dropped.iter().for_each(|a| println!("  {}", shown(a)));
     }
     if !added.is_empty() {
         println!("To approve (keys will be able to run these):");
-        added.iter().for_each(|a| println!("  {a}"));
+        added.iter().for_each(|a| println!("  {}", shown(a)));
         if !yes && !confirm("Approve them? [y/N] ")? {
             println!("Nothing was changed.");
             return Ok(());
@@ -221,8 +221,22 @@ pub fn run(cfg_path: &Path, explicit: bool, yes: bool) -> Result<()> {
     Ok(())
 }
 
+/// An item as printed: a command may hold control characters, which on a terminal could hide or rewrite
+/// the very lines the administrator is asked to read
+pub fn shown(item: &str) -> String {
+    item.chars()
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
+}
+
 /// Ask on the terminal. Without one there is nobody to ask: say how to go on instead of guessing
-fn confirm(prompt: &str) -> Result<bool> {
+pub fn confirm(prompt: &str) -> Result<bool> {
     use std::io::{BufRead, IsTerminal, Write};
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
@@ -235,18 +249,28 @@ fn confirm(prompt: &str) -> Result<bool> {
     Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
-/// What installing does about the list. The first time (no list yet) the commands the config has are
-/// approved: installing is the administrator's decision about this config. After that the list is left
-/// alone, so that installing an update does not approve what was slipped into the config since.
+/// What installing does about the list. The first time (no list yet) it asks whether to approve the
+/// commands the config has (`ask` gets them; no list also follows an uninstall, so not asking would make
+/// "uninstall and install again" approve anything). After that the list is left alone, so that
+/// installing an update does not approve what was slipped into the config since.
 /// Returns (approved now, still waiting)
-pub fn at_install(cfg: &Config, list: &Path) -> Result<(Vec<String>, Vec<String>)> {
+pub fn at_install(
+    cfg: &Config,
+    list: &Path,
+    ask: impl FnOnce(&[String]) -> bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let want = items(cfg);
     if list.exists() {
         let have = load(list);
         return Ok((Vec::new(), want.difference(&have).cloned().collect()));
     }
-    save(list, &want)?;
-    Ok((want.into_iter().collect(), Vec::new()))
+    let all: Vec<String> = want.iter().cloned().collect();
+    if all.is_empty() || ask(&all) {
+        save(list, &want)?;
+        return Ok((all, Vec::new()));
+    }
+    save(list, &BTreeSet::new())?;
+    Ok((Vec::new(), all))
 }
 
 #[cfg(test)]
@@ -346,20 +370,29 @@ h = "left_arrow"
         std::fs::create_dir_all(&dir).unwrap();
         let list = dir.join("approved.json");
         let first = cfg("[layers.base]\na = \"shell:say a\"\n");
+        let never = |_: &[String]| -> bool { panic!("asked") };
+        // Declined: nothing is approved, and the (empty) list now exists
         assert_eq!(
-            at_install(&first, &list).unwrap(),
+            at_install(&first, &list, |_| false).unwrap(),
+            (vec![], vec!["shell:say a".to_string()])
+        );
+        assert_eq!(at_install(&first, &list, never).unwrap().1.len(), 1);
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(
+            at_install(&first, &list, |_| true).unwrap(),
             (vec!["shell:say a".to_string()], vec![])
         );
         let later = cfg("[layers.base]\na = \"shell:say a\"\nb = \"shell:evil\"\n");
         assert_eq!(
-            at_install(&later, &list).unwrap(),
+            at_install(&later, &list, never).unwrap(),
             (vec![], vec!["shell:evil".to_string()])
         );
         assert_eq!(load(&list).into_iter().collect::<Vec<_>>(), ["shell:say a"]);
         // An empty list is still a list: a config with no commands at first install approves none later
         std::fs::remove_file(&list).unwrap();
-        assert_eq!(at_install(&cfg(""), &list).unwrap(), (vec![], vec![]));
-        assert_eq!(at_install(&later, &list).unwrap().1.len(), 2);
+        assert_eq!(at_install(&cfg(""), &list, never).unwrap(), (vec![], vec![]));
+        assert_eq!(at_install(&later, &list, never).unwrap().1.len(), 2);
+        assert_eq!(shown("shell:echo \u{1b}[2K\rok"), "shell:echo \\u{1b}[2K\\rok");
         std::fs::remove_dir_all(&dir).ok();
     }
 
