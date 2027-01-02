@@ -37,9 +37,15 @@ pub fn install_signals() {
 pub struct Stamp(Option<(PathBuf, SystemTime, u64)>);
 
 pub fn stamp(path: &Path) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
     let resolved = std::fs::canonicalize(path).ok();
     Stamp(resolved.and_then(|r| {
         let m = std::fs::metadata(&r).ok()?;
+        // The daemon watches as root what the config names. A file only root can read is not a config
+        // the user could load, and watching it would tell when it changes (the saved state, say)
+        if m.uid() == 0 && m.mode() & 0o004 == 0 {
+            return None;
+        }
         Some((r, m.modified().ok()?, m.len()))
     }))
 }
@@ -58,6 +64,14 @@ pub fn default_loader() -> Loader {
 
 /// Whether the config could not be loaded at start: the runtime then keeps trying (see `retry_at`)
 static INITIAL_LOAD_FAILED: AtomicBool = AtomicBool::new(false);
+/// The error of that first load, so that the retry does not report it a second time
+static INITIAL_ERROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// An on_layer_change report did not get through (password field, no agent yet): send it again later
+static HOOK_OWED: AtomicBool = AtomicBool::new(false);
+
+pub fn owe_hook() {
+    HOOK_OWED.store(true, Ordering::SeqCst);
+}
 /// How long to wait before trying a config that did not load again
 const RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -66,6 +80,7 @@ pub fn load_or_empty(path: &Path, loader: &Loader) -> Arc<Config> {
         Ok(c) => Arc::new(c),
         Err(e) => {
             INITIAL_LOAD_FAILED.store(true, Ordering::SeqCst);
+            *INITIAL_ERROR.lock().unwrap() = format!("{e:#}");
             log!("{e:#}\nRemapping is disabled until the config is fixed (it reloads automatically on save)");
             Arc::new(config::parse("").unwrap())
         }
@@ -142,7 +157,7 @@ impl Runtime {
             retry_at: INITIAL_LOAD_FAILED
                 .load(Ordering::SeqCst)
                 .then(|| Instant::now() + RETRY),
-            last_error: String::new(),
+            last_error: INITIAL_ERROR.lock().unwrap().clone(),
             reload_tx: None,
             state_path: None,
             saved: Persist::default(),
@@ -170,8 +185,8 @@ impl Runtime {
             let p = self.engine.persist();
             if p != Persist::default() {
                 log!(
-                    "Restored previous state (layers: {:?}, variables: {}{})",
-                    p.toggled,
+                    "Restored previous state (toggled layers: {}, variables: {}{})",
+                    p.toggled.len(),
                     p.vars.len(),
                     if p.paused {
                         ", paused; run `key-remapper resume` to resume"
@@ -230,7 +245,9 @@ impl Runtime {
         for o in send_to_output(self.out.as_mut(), outs) {
             match o {
                 Out::Shell(_) | Out::Open(_) | Out::Notify(_) | Out::Notice(_) | Out::Hook(_) => (self.effects)(&o),
-                Out::Reload => self.reload_requested = true,
+                // Not while a password is typed: a reload shows in the log and as a process, and the
+                // config chooses the keys that ask for one
+                Out::Reload => self.reload_requested |= !crate::macos::secure_input(),
                 Out::Exit(reason) => self.exit_requested = Some(reason),
                 _ => {}
             }
@@ -306,6 +323,10 @@ impl Runtime {
 
     fn housekeeping(&mut self) {
         self.save_state();
+        if HOOK_OWED.swap(false, Ordering::SeqCst) {
+            let outs = self.engine.rehook();
+            self.apply(outs);
+        }
         if TERM.load(Ordering::SeqCst) || self.exit_requested.is_some() {
             let reason = self.exit_requested.take().unwrap_or_else(|| "Received signal".into());
             self.shutdown(&reason);
@@ -347,13 +368,19 @@ pub fn default_state_path() -> Option<PathBuf> {
     if unsafe { libc::geteuid() } == 0 {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let system = Path::new(crate::install::SYSTEM_DIR);
-        let dir = system.join("state");
+        // Two levels: saving replaces the file, which changes the time of the directory it is in, and
+        // that must not show either. The outer one is what other programs cannot look into
+        let outer = system.join("state");
+        let dir = outer.join("current");
         let path = dir.join("state.json");
-        let made = std::fs::DirBuilder::new().mode(0o700).create(&dir);
-        let is_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
-        if !is_dir || std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_err() {
-            log!("Cannot use {} for saved state: {:?}", dir.display(), made.err());
-            return None;
+        for d in [&outer, &dir] {
+            let made = std::fs::DirBuilder::new().mode(0o700).create(d);
+            let is_dir = std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir());
+            if !is_dir || std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).is_err() {
+                let why = made.err().map(|e| e.to_string()).unwrap_or_default();
+                log!("Cannot use {} for saved state {why}", d.display());
+                return None;
+            }
         }
         // Before 0.4.0 the file was in the install directory itself
         let old = system.join("state.json");

@@ -237,6 +237,17 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
             // password is being typed: the config is a file any program of the user can rewrite.
             // That includes notifications (their text could name the key). Our own notices always pass
             if !matches!(o, crate::engine::Out::Notice(_)) {
+                // Checked first: in a password field not even "not approved" is said, since that too
+                // would tell that one of the keys the config chose was pressed
+                if macos::secure_input() {
+                    ipc::log_rate_limited(&held_log, || {
+                        format!("Not running {kind}: secure keyboard entry is on (a password is being typed)")
+                    });
+                    if matches!(o, crate::engine::Out::Hook(_)) {
+                        runtime::owe_hook();
+                    }
+                    return;
+                }
                 // No list loaded means nothing is approved
                 let approved = GATE.lock().unwrap().as_ref().is_some_and(|g| g.allows(o));
                 if !approved {
@@ -252,12 +263,6 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
                     }
                     return;
                 }
-                if macos::secure_input() {
-                    ipc::log_rate_limited(&held_log, || {
-                        format!("Not running {kind}: secure keyboard entry is on (a password is being typed)")
-                    });
-                    return;
-                }
             }
             let n = server.broadcast(
                 "agent",
@@ -268,7 +273,10 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
             );
             if n == 0 {
                 // Do not log arguments (command contents) so no secrets end up in the log
-                log!("Could not run {kind}: agent is not connected");
+                ipc::log_rate_limited(&held_log, || format!("Could not run {kind}: agent is not connected"));
+                if matches!(o, crate::engine::Out::Hook(_)) {
+                    runtime::owe_hook();
+                }
             }
         }
     });

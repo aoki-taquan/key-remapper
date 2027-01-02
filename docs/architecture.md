@@ -75,7 +75,7 @@ While another user is at the console (fast user switching), devices are not seiz
   macOS never allowed to read the keyboard learning which keys you press. In daemon mode:
   - What the config asks to run or show (`shell:`, `open:`, `notify:`, `on_layer_change`) happens only if
     an administrator approved that exact command or text. The list is a file only root can write. The
-    first `sudo key-remapper install` approves what the config has then; after that,
+    first `sudo key-remapper install` asks whether to approve what the config has then; after that,
     `sudo key-remapper approve` shows what was added, asks, and approves it. Without this, a rewritten
     config could give every key a command of its own and so report each key, password fields included.
     `on_layer_change` is told the layer names, so it is approved together with them.
@@ -90,9 +90,11 @@ While another user is at the console (fast user switching), devices are not seiz
     the size or the time of the file shows.
 
   What remains:
-  - A key the config sends can have an effect any program can see (the volume, the caps lock state).
-    A rewritten config can use that to tell a few keys apart, at the price of those keys visibly
-    misbehaving.
+  - **What the config sends is itself visible.** Any program can read the pointer position, the modifier
+    state, the caps lock state and the volume, and a rewritten config can make a key add a small pointer
+    movement or a modifier press of its own to what it normally sends. That can tell keys apart, password
+    fields included, and approval does not cover it: it is remapping, which is what the config is for.
+    Closing it would mean not remapping at all while a password is typed.
   - With N approved commands, a rewritten config can bind them to keys of its choosing and tell N groups
     of keys apart by which one runs.
   - A script that an approved command runs can be replaced by the same programs; they could already run

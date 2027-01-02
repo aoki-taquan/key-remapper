@@ -209,9 +209,10 @@ Developer ID の秘密鍵は特定のアプリ用に絞れず、持っていれ�
 `key-remapper status` の `version` が、動いているものとコマンドの版が違えば知らせる。
 
 最初のインストールは、その時点の設定が実行・表示するもの (`shell:`・`open:`・`notify:`・
-`on_layer_change`) を承認する。インストールし直しても新しく承認されるものはなく、あとから足したものは
+`on_layer_change`) を表示し、承認するか尋ねる。インストールし直しても新しく承認されるものはなく、あとから足したものは
 `sudo key-remapper approve` を実行するまで何もしない ([configuration.ja.md](configuration.ja.md#補足))。
-0.3.x から上げる場合は、そのインストールが最初の 1 回になる。
+0.3.x から上げる場合は、そのインストールが最初の 1 回になる。`uninstall` は承認済みの一覧も消すので、
+そのあとのインストールも最初の 1 回になる。
 
 `install --print` の出力で plist を自分で管理している場合: 0.4.0 から plist は 3 つになった。helper が
 自分の LaunchDaemon (`com.a-taquan.key-remapper.vhid`) を持ち、これがないと仮想キーボードが起動しない

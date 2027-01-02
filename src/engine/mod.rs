@@ -358,6 +358,13 @@ impl Engine {
         std::mem::take(&mut self.outs)
     }
 
+    /// Report the layers to on_layer_change again, changed or not: the last report did not get through
+    pub fn rehook(&mut self) -> Vec<Out> {
+        self.hook_layers = vec![usize::MAX];
+        self.layer_hook();
+        std::mem::take(&mut self.outs)
+    }
+
     /// Release everything and return to the initial state (e.g. on exit)
     pub fn reset(&mut self) -> Vec<Out> {
         self.release_all();
