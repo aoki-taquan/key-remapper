@@ -225,18 +225,19 @@ tries again every few seconds, so fixing the file is enough.
   a file any program of yours can rewrite, and this is what keeps such a program from using your keys
   to run commands of its choosing ([why](architecture.md#security)). Adding or renaming a layer asks
   for `on_layer_change` again. None of these happens while a password field has the focus (Secure
-  Keyboard Entry).
+  Keyboard Entry), and a key bound to `reload` does nothing then either. Nothing is logged about it.
 - `on_layer_change` runs its command through `sh -c`, with your privileges (by the agent, like `shell:`),
   each time the set of layers switched on by keys changes: held (`layer:`), one-shot and toggled ones.
   `KEY_REMAPPER_LAYER` holds the top layer and `KEY_REMAPPER_LAYERS` all of them, top first, ending with the
   base layer (`nav,num,base`). A layer held for a moment runs it twice, on press and on release. Layers
   turned on by a `when` are not reported, and nothing runs at the login window. This is the
   only way to learn the layers: `key-remapper status` does not tell them.
-- `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
+- `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`
+  (in standalone mode after it: macOS has applied `[[device_map]]` by then).
 
 ## Saved state
 
 Layers switched with `toggle:`, `var:` values, and pause are saved to
-`/Library/Application Support/key-remapper/state/state.json` (standalone:
+`/Library/Application Support/key-remapper/state/current/state.json` (standalone:
 `~/Library/Application Support/key-remapper/state.json`) and restored after restarts and config
 reloads. Layers removed from the config are dropped.
