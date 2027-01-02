@@ -73,7 +73,7 @@ Configuration:
                                    Convert karabiner.json and write it to stdout
 
 Control the running instance:
-  status [--json]                  Show state (layers, variables, devices); --json for scripts
+  status [--json]                  Show state (ready, paused, devices); --json for scripts
   doctor [--json]                  Check the installation and permissions, and say how to fix what is wrong
   approve                          Show what in the config is not approved, so does not run (daemon mode)
   sudo key-remapper approve [--yes] [--config PATH]
@@ -404,9 +404,6 @@ fn print_status(s: &serde_json::Value) {
     if e.get("passthrough").and_then(|v| v.as_bool()) == Some(true) {
         println!("         the frontmost app is in passthrough_apps: nothing is remapped");
     }
-    println!("layers:  {}", e.get("layers").cloned().unwrap_or_default());
-    println!("vars:    {}", e.get("vars").cloned().unwrap_or_default());
-    println!("pressed: {}", e.get("pressed").cloned().unwrap_or_default());
     println!("app:     {}", e.get("app").cloned().unwrap_or_default());
     println!("input:   {}", e.get("input_source").cloned().unwrap_or_default());
     if let Some(devs) = g("devices").as_array() {

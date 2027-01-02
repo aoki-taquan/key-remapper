@@ -230,13 +230,13 @@ tries again every few seconds, so fixing the file is enough.
   each time the set of layers switched on by keys changes: held (`layer:`), one-shot and toggled ones.
   `KEY_REMAPPER_LAYER` holds the top layer and `KEY_REMAPPER_LAYERS` all of them, top first, ending with the
   base layer (`nav,num,base`). A layer held for a moment runs it twice, on press and on release. Layers
-  turned on by a `when` are not reported, and nothing runs at the login window. For a status bar that
-  polls instead, there is `key-remapper status --json`.
+  turned on by a `when` are not reported, and nothing runs at the login window. This is the
+  only way to learn the layers: `key-remapper status` does not tell them.
 - `leader_timeout_ms` covers the whole sequence. The emergency exit matches physical keys before `[[device_map]]`.
 
 ## Saved state
 
 Layers switched with `toggle:`, `var:` values, and pause are saved to
-`/Library/Application Support/key-remapper/state.json` (standalone:
+`/Library/Application Support/key-remapper/state/state.json` (standalone:
 `~/Library/Application Support/key-remapper/state.json`) and restored after restarts and config
 reloads. Layers removed from the config are dropped.

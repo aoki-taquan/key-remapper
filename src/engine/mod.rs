@@ -87,17 +87,15 @@ pub struct Persist {
     pub vars: std::collections::BTreeMap<String, String>,
 }
 
+/// What `status` shows of the engine. Any program of the user can ask for it, and the config decides what
+/// a key does, so nothing here may follow from which key was pressed: no layers, no variables, no caps-word
+/// or leader state, no count of pressed keys. A config that gave each key its own layer would otherwise
+/// turn `status` into a key logger.
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub paused: bool,
     /// The frontmost app is one of settings.passthrough_apps: nothing is remapped
     pub passthrough: bool,
-    pub layers: Vec<String>,
-    pub vars: Vec<(String, String)>,
-    pub caps_word: bool,
-    pub leader: bool,
-    /// Number of keys currently pressed (the keys themselves are never sent over IPC)
-    pub pressed: usize,
     pub app: Option<String>,
     pub input_source: Option<String>,
 }
@@ -370,23 +368,9 @@ impl Engine {
     }
 
     pub fn status(&self) -> Status {
-        let mut seen = std::collections::HashSet::new();
-        let layers: Vec<String> = self
-            .active_layers()
-            .into_iter()
-            .filter(|i| seen.insert(*i))
-            .map(|i| self.cfg.layers[i].name.clone())
-            .collect();
-        let mut vars: Vec<(String, String)> = self.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        vars.sort();
         Status {
             paused: self.paused,
             passthrough: self.app_pass,
-            layers,
-            vars,
-            caps_word: self.caps_word.is_some(),
-            leader: self.leader.is_some(),
-            pressed: self.emitted.len(),
             app: self.ctx.app.clone(),
             input_source: self.ctx.input_source.clone(),
         }
@@ -1354,10 +1338,6 @@ impl Engine {
         }
         v.push(0);
         v
-    }
-
-    fn active_layers(&self) -> Vec<usize> {
-        self.layer_order(DevId::MAX)
     }
 
     fn lookup(&self, key: PKey) -> Action {

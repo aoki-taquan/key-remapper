@@ -107,9 +107,9 @@ v0.3.x から上げるとき: 以前はこの許可を key-remapper 本体に与
 
 ## スクリプトから使う
 
-`key-remapper status --json` は `status` と同じ状態を 1 つの JSON オブジェクトで出す (`engine.layers`、
-`engine.paused`、`ready`、`devices` など)。スクリプトやステータスバー向け。`status` と同じく、
-押しているキーそのものは含まない (数だけ)。
+`key-remapper status --json` は `status` と同じ状態を 1 つの JSON オブジェクトで出す (`ready`、
+`engine.paused`、`devices` など)。スクリプト向け。`status` と同じく、押したキーで変わるものは含まない
+(レイヤーも変数も出ない)。ステータスバーにレイヤーを出すには `on_layer_change` を使う。
 
 `key-remapper doctor --json` は診断結果を `{ "ok": ..., "checks": [{ "level", "title", "detail", "fix" }] }`
 の形で出す。壊れているものがあると `ok` が false、終了コードが 1 になる (警告は数えない)。セットアップ用の

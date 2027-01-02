@@ -109,9 +109,9 @@ immediately (the seize is released).
 
 ## Scripting
 
-`key-remapper status --json` prints the same state as `status` as one JSON object (`engine.layers`,
-`engine.paused`, `ready`, `devices`, ...), for scripts and status bars. Like `status`, it never contains
-the keys being pressed, only how many.
+`key-remapper status --json` prints the same state as `status` as one JSON object (`ready`,
+`engine.paused`, `devices`, ...), for scripts. Like `status`, it contains nothing that depends on the keys
+you press: no layers, no variables. A status bar gets the layers from `on_layer_change`.
 
 `key-remapper doctor --json` prints its findings as `{ "ok": ..., "checks": [{ "level", "title", "detail",
 "fix" }] }`. `ok` is false, and the exit status 1, when something is broken (warnings do not count), so a

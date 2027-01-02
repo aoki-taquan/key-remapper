@@ -340,10 +340,28 @@ impl Runtime {
 
 const MAX_STATE_BYTES: u64 = 64 * 1024;
 
-/// Where state is saved: the root-owned install directory for root (daemon), otherwise the user's directory
+/// Where state is saved: under the root-owned install directory for root (daemon), otherwise the user's
+/// directory. The daemon's file sits in a directory only root can enter: the file holds the variables, and
+/// even its size and modification time would tell other programs something about the keys that set them.
 pub fn default_state_path() -> Option<PathBuf> {
     if unsafe { libc::geteuid() } == 0 {
-        return Some(Path::new(crate::install::SYSTEM_DIR).join("state.json"));
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let system = Path::new(crate::install::SYSTEM_DIR);
+        let dir = system.join("state");
+        let path = dir.join("state.json");
+        let made = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+        let is_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+        if !is_dir || std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).is_err() {
+            log!("Cannot use {} for saved state: {:?}", dir.display(), made.err());
+            return None;
+        }
+        // Before 0.4.0 the file was in the install directory itself
+        let old = system.join("state.json");
+        if !path.exists() {
+            let _ = std::fs::rename(&old, &path);
+        }
+        let _ = std::fs::remove_file(&old);
+        return Some(path);
     }
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/key-remapper/state.json"))

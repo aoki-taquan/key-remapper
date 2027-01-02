@@ -805,11 +805,23 @@ fn config_reload_releases_everything() {
 }
 
 #[test]
-fn status_reports_layers_and_vars() {
-    let mut t = T::new(LAYERS);
-    t.down("spacebar").wait(300);
-    let s = t.e.status();
-    assert_eq!(s.layers, vec!["sym".to_string(), "base".to_string()]);
+fn status_says_nothing_that_depends_on_a_key() {
+    // Anyone can ask for the status, so a layer, a variable or a held key must not show in it
+    let mut t = T::new(
+        r#"
+        [layers.base]
+        spacebar = { tap = "spacebar", hold = "layer:sym" }
+        a = ["a", "var:last=a"]
+        b = "caps_word"
+        [layers.sym]
+        h = "left_arrow"
+        "#,
+    );
+    let idle = serde_json::to_value(t.e.status()).unwrap();
+    let keys: Vec<&str> = idle.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    assert_eq!(keys, ["app", "input_source", "passthrough", "paused"]);
+    t.tap("a").tap("b").down("spacebar").wait(300).down("h");
+    assert_eq!(serde_json::to_value(t.e.status()).unwrap(), idle);
 }
 
 #[test]
@@ -873,25 +885,6 @@ fn huge_timeouts_do_not_overflow() {
     );
     t.down("a").up("a");
     assert_eq!(t.take(), "+a -a");
-}
-
-#[test]
-fn status_lists_each_layer_once() {
-    let mut t = T::new(
-        r#"
-        [layers.base]
-        f13 = "layer:nav"
-        f14 = "toggle:sym"
-        [layers.nav]
-        when = { var = { x = "0" } }
-        [layers.sym]
-        "#,
-    );
-    t.down("f13").tap("f14");
-    assert_eq!(
-        t.e.status().layers,
-        vec!["nav".to_string(), "sym".to_string(), "base".to_string()]
-    );
 }
 
 #[test]
