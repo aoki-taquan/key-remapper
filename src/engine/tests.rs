@@ -1011,3 +1011,57 @@ fn sided_rule_is_judged_after_device_map() {
     assert_eq!(t.take(), "+right_command -right_command +b");
     t.up("a").up("left_option");
 }
+
+const HOOK: &str = r#"
+[settings]
+on_layer_change = "bar"
+passthrough_apps = ['^vm$']
+[layers.base]
+spacebar = { tap = "spacebar", hold = "layer:nav" }
+a = "b"
+[layers.nav]
+h = "left_arrow"
+"#;
+const BASE_AGAIN: &str = "shell:export KEY_REMAPPER_LAYER='base' KEY_REMAPPER_LAYERS='base'; bar";
+
+/// A layer that ends without its key being released (reload, keyboard unplugged, pause) is reported
+/// then, not at the next key press whenever that is
+#[test]
+fn layer_hook_when_a_layer_ends_without_a_release() {
+    let hold = |t: &mut T| {
+        t.down("spacebar").wait(300);
+        assert!(t.take().contains("KEY_REMAPPER_LAYER='nav'"));
+    };
+    let mut t = T::new(HOOK);
+    hold(&mut t);
+    let o = t.e.set_config(std::sync::Arc::new(crate::config::parse(HOOK).unwrap()));
+    t.record(o);
+    assert_eq!(t.take(), BASE_AGAIN);
+
+    let mut t = T::new(HOOK);
+    hold(&mut t);
+    let o = t.e.remove_device(DEV);
+    t.record(o);
+    assert_eq!(t.take(), BASE_AGAIN);
+
+    let mut t = T::new(HOOK);
+    hold(&mut t);
+    let o = t.e.set_paused(true);
+    t.record(o);
+    assert_eq!(t.take(), BASE_AGAIN);
+}
+
+/// A key held across a reload may never be seen released (its device can be reopened): passthrough
+/// must still be able to switch afterwards
+#[test]
+fn passthrough_switches_after_a_reload_with_a_key_down() {
+    let mut t = T::new(HOOK);
+    t.down("a");
+    let o = t.e.set_config(std::sync::Arc::new(crate::config::parse(HOOK).unwrap()));
+    t.record(o);
+    t.take();
+    // The switch is made when the next key arrives
+    t.app("vm").tap("a");
+    assert_eq!(t.take(), "+a -a");
+    assert!(t.e.status().passthrough);
+}

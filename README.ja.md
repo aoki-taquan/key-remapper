@@ -82,7 +82,7 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
 ## 仕組み
 
 ```
-物理キーボード/マウス ─(占有)→ daemon (root) ─stdin→ helper (root、CoreHID の仮想キーボード/マウス) ─→ macOS
+物理キーボード/マウス ─(占有)→ daemon (root) ─socket→ helper (root、CoreHID の仮想キーボード/マウス) ─→ macOS
                                  ↑ 最前面アプリ・入力ソース     ↓ shell: open: notify: の実行依頼
                             agent (ユーザーのセッション) ←──────┘
 ```
@@ -101,8 +101,9 @@ QMK / kanata 並みの機能 (レイヤー、tap/hold、同時押し…) を使�
   プロセスを通らない (standalone では、あなたの権限のプロセスが扱う)。Mac を制御する許可を持つのは、
   daemon から受け取ったものを流すだけの helper だけで、キー入力を読むプログラムは持たない。
   ログにも書かず (デバッグログを明示的に有効にしたときを除く)、ネットワークにも送らない。通信・解析・テレメトリはない
-- helper は親プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめ、一致しなければ起動しない。
-  ほかのプログラムが仮想キーボード経由で入力を注入することはできない
+- helper は daemon からしかレポートを受け取らない。root しか開けないソケットに接続し、そこで待ち受けている
+  プロセスの署名 (同じチーム・identifier・hardened runtime) を確かめる。ほかのプログラムが仮想キーボード経由で
+  入力を注入することはできない
 - daemon は、自分と同じ署名のプログラムからしか特権的な依頼を受け付けない
 - [PRIVACY.ja.md](PRIVACY.ja.md) を参照
 
@@ -123,8 +124,8 @@ uninstall / restart / version / help
 -c, --config PATH                     別の設定ファイルを使う
 ```
 
-ログ: `/Library/Logs/key-remapper/daemon.log` (admin だけが読める)、`~/Library/Logs/key-remapper/agent.log`、
-`~/Library/Logs/key-remapper/standalone.log`
+ログ: `/Library/Logs/key-remapper/daemon.log` (admin だけが読める)、`/Library/Logs/key-remapper/vhid.log` (helper、同じ)、
+`~/Library/Logs/key-remapper/agent.log`、`~/Library/Logs/key-remapper/standalone.log`
 
 ## ドキュメント
 

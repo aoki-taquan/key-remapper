@@ -467,7 +467,7 @@ pub fn import(path: &Path, profile: Option<&str>) -> Result<String> {
     );
     let _ = writeln!(
         out,
-        "# Modifier conditions that distinguish left/right are converted to conditions that do not."
+        "# In `from`, left_/right_ modifiers keep their side; in the other conditions the side is dropped."
     );
     for n in &notes {
         let _ = writeln!(out, "# Note: {}", comment(n));

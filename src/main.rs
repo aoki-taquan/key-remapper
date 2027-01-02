@@ -247,7 +247,9 @@ fn real_main() -> Result<()> {
                 hold_ms: match args.take_value(&["--hold"])? {
                     Some(v) => v
                         .parse()
-                        .map_err(|_| anyhow::anyhow!("--hold takes milliseconds: {v}"))?,
+                        .ok()
+                        .filter(|ms: &u64| *ms <= 60_000)
+                        .ok_or_else(|| anyhow::anyhow!("--hold takes milliseconds, at most 60000: {v}"))?,
                     None => 20,
                 },
             };

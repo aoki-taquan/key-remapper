@@ -596,8 +596,9 @@ pub fn read_config_text(path: &Path) -> Result<String> {
             bail!("{}: an included file cannot include other files", p.display());
         }
         merge_tables(&mut merged, table);
-        let shown = std::fs::canonicalize(&p).unwrap_or(p);
-        resolved.push(toml::Value::String(shown.display().to_string()));
+        // As written, not resolved: whoever watches it resolves it each time, so a link pointed at
+        // another file is noticed like it is for the main file
+        resolved.push(toml::Value::String(p.display().to_string()));
     }
     main.remove("include");
     merge_tables(&mut merged, main);

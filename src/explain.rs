@@ -73,7 +73,8 @@ fn device(cfg: &Config, name: Option<&str>) -> Result<DeviceInfo> {
         return Ok(DeviceInfo {
             vendor_id: 0xffff,
             product_id: 0xffff,
-            product: "(a keyboard not named in the config)".into(),
+            // No name: matching is by substring, and any text here could match a `product = "..."`
+            product: String::new(),
             is_keyboard: true,
             is_pointing: false,
         });
@@ -174,7 +175,7 @@ impl Sim {
 pub fn run(cfg: Config, steps: &[String], opts: &Opts) -> Result<String> {
     if steps.is_empty() {
         bail!(
-            "usage: key-remapper explain KEYS... [--app BUNDLE_ID] [--input-source ID] [--device NAME] [--hold MS]\n\
+            "usage: key-remapper explain KEYS... [--app BUNDLE_ID] [--input-source ID] [--device NAME] [--hold MS] [--config PATH]\n\
              KEYS is like a rule's `from`: `ctrl+a` holds Control and taps A. Several KEYS are typed one after another.\n\
              For exact timing: down:KEY, up:KEY and a wait such as 150ms (`down:spacebar 150ms h up:spacebar`)."
         );
@@ -318,6 +319,17 @@ when = { app = ["@chat"] }
             l.contains("+a") && l.contains("no binding") && !l.contains("rule"),
             "{out}"
         );
+    }
+
+    /// Without --device the keyboard has no name, so no `product = "..."` can match it by accident
+    #[test]
+    fn the_unnamed_keyboard_matches_no_device() {
+        let cfg = crate::config::parse(
+            "[devices.ext]\nproduct = \"Keyboard\"\n[[device_map]]\ndevices = [\"ext\"]\nmap = { a = \"b\" }\n",
+        )
+        .unwrap();
+        let out = run(cfg, &["a".to_string()], &opts()).unwrap();
+        assert!(out.contains("+a") && !out.contains("+b"), "{out}");
     }
 
     #[test]

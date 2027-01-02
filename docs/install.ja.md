@@ -213,6 +213,10 @@ Developer ID の秘密鍵は特定のアプリ用に絞れず、持っていれ�
 `sudo key-remapper approve` を実行するまで何もしない ([configuration.ja.md](configuration.ja.md#補足))。
 0.3.x から上げる場合は、そのインストールが最初の 1 回になる。
 
+`install --print` の出力で plist を自分で管理している場合: 0.4.0 から plist は 3 つになった。helper が
+自分の LaunchDaemon (`com.a-taquan.key-remapper.vhid`) を持ち、これがないと仮想キーボードが起動しない
+(`key-remapper doctor` がその旨を表示する)。
+
 ## アンインストール
 
 ```sh

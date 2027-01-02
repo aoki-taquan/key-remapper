@@ -265,6 +265,10 @@ impl Engine {
         let names = self.toggled_names();
         self.cfg = cfg;
         self.toggled = self.layer_indices(&names);
+        // A device reopened for the new config never sends the release of a key held across the reload;
+        // one entry left here would keep passthrough from ever switching again
+        self.raw_down.clear();
+        self.layer_hook();
         std::mem::take(&mut self.outs)
     }
 
@@ -337,6 +341,8 @@ impl Engine {
         }
         self.devs.remove(&dev);
         self.pointer_rem.remove(&dev);
+        // The key holding a layer may have gone with the device
+        self.layer_hook();
         std::mem::take(&mut self.outs)
     }
 
@@ -350,6 +356,7 @@ impl Engine {
             self.release_all();
         }
         self.paused = paused;
+        self.layer_hook();
         std::mem::take(&mut self.outs)
     }
 
@@ -358,6 +365,7 @@ impl Engine {
         self.release_all();
         // After a device is released no key-up events arrive, so forget the physical key state too
         self.raw_down.clear();
+        self.layer_hook();
         std::mem::take(&mut self.outs)
     }
 

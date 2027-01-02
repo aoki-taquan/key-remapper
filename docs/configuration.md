@@ -2,7 +2,7 @@
 
 English | [日本語](configuration.ja.md)
 
-The config is a single TOML file. key-remapper never writes to it. Saving the
+The config is a TOML file (which can `include` others). key-remapper never writes to it. Saving the
 file reloads it automatically; if it is broken, the previous config keeps running and you get a
 notification. Validate it with `key-remapper check`.
 
@@ -71,7 +71,7 @@ notification while the previous config keeps running, so experimenting is safe.
 
 The examples assume a US-layout keyboard and, where input sources come up, Japanese input, because that is
 what the author uses. Nothing in the format depends on either: on another layout only the key names look
-unfamiliar (step 2), and `text:` types US-layout ASCII.
+unfamiliar (step 2), and `text:` types ASCII on a US layout unless `text_layout = "jis"`.
 
 ## Overview
 
@@ -103,6 +103,10 @@ product_id = 0x0146
 # product = "Apple Internal Keyboard"   # substring of the product name (the built-in keyboard has ID 0)
 # ignore = true              # do not seize
 # pointing = true            # seize as a mouse (needed for button remapping and speed)
+
+[devices.trackball]
+vendor_id = 0x047d
+pointing = true
 
 [[device_map]]               # 1:1 substitution. No devices = all keyboards. Applied first
 devices = ["realforce"]
@@ -195,9 +199,9 @@ listed, and the main file is applied on top:
 - Anything else set twice takes the value from the file read later; the main file is last.
 - An included file cannot include others, and at most 16 files can be included.
 
-Saving an included file reloads the config, like saving the main one. An error names the file it is in.
-One catch: if a newly added include is broken, the previous config stays in use and that new file is not
-watched yet, so after fixing it save the main file again (or run `key-remapper reload`).
+Saving an included file reloads the config, like saving the main one. A syntax error names the file it is in; other errors name the main file, and `[[rule]] #N` counts across all of them.
+While the config does not load (a broken include, say), the previous one stays in use and key-remapper
+tries again every few seconds, so fixing the file is enough.
 
 ## Notes
 
@@ -208,7 +212,8 @@ watched yet, so after fixing it save the main file again (or run `key-remapper r
   a name without a side (`cmd+a`) accepts either. The side is judged after `[[device_map]]`, so a key
   mapped to `right_command` counts as the right one. `optional` ignores sides.
 - `passthrough_apps` lists apps (regexes on the bundle id, or `@group`) in which the keyboard is left as it
-  physically is: no layers, rules or combos, and no `[[device_map]]` or mouse settings either. Use it for
+  physically is: no layers, rules or combos, and no `[[device_map]]` or mouse settings either (in standalone mode
+  `[[device_map]]` still applies: macOS does that part there). Use it for
   virtual machines, remote desktops and games that do their own remapping. The switch happens between key
   presses: if the app changes while a key is held, the old behavior lasts until every key is up. The
   emergency exit still works. `key-remapper status` says when it is in effect.

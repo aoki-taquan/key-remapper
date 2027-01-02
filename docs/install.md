@@ -219,6 +219,10 @@ The first install approves what the config runs or shows (`shell:`, `open:`, `no
 `sudo key-remapper approve` ([configuration.md](configuration.md#notes)). When coming from 0.3.x this
 install is the first one.
 
+If you manage the plists yourself from `install --print`: since 0.4.0 there are three. The helper has a
+LaunchDaemon of its own (`com.a-taquan.key-remapper.vhid`), and without it the virtual keyboard never
+starts (`key-remapper doctor` says so).
+
 ## Uninstalling
 
 ```sh

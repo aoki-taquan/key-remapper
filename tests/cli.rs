@@ -69,6 +69,9 @@ fn init_output_passes_check() {
     std::fs::write(&p, stdout(&o)).unwrap();
     let c = run(&["check", "--config", p.to_str().unwrap()]);
     assert!(c.status.success(), "{}\n{}", stderr(&c), stdout(&o));
+    // A first config that starts with warnings would teach people to ignore them
+    let said = format!("{}{}", stdout(&c), stderr(&c));
+    assert!(!said.contains("warning:"), "{said}");
     std::fs::remove_dir_all(&d).ok();
 }
 
