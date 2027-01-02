@@ -126,6 +126,10 @@ While another user is at the console (fast user switching), devices are not seiz
   broke every remapper, Karabiner included). Standalone mode still works in that case.
 - `text:` types ASCII only, on a US or JIS layout (`text_layout`).
 - Standalone mode cannot use per-keyboard conditions, media-key output, or work during Secure Input.
+  Keys held when a password field takes the keyboard are released, since their release is never seen.
+  `[[device_map]]` there is a hidutil mapping: it replaces one you set yourself on the same keyboard,
+  and if standalone mode is killed it stays until the next start, which resets it. Standalone mode does
+  not start while the daemon runs, nor twice.
 
 ## Source layout
 

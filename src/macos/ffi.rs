@@ -72,6 +72,7 @@ unsafe extern "C" {
         user_info: *mut c_void,
     ) -> CFMachPortRef;
     pub fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    pub fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
     pub fn CGEventPost(tap: u32, event: CGEventRef);
     pub fn CGEventGetIntegerValueField(event: CGEventRef, field: CGEventField) -> i64;
     pub fn CGEventSetIntegerValueField(event: CGEventRef, field: CGEventField, value: i64);
