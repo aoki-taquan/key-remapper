@@ -600,6 +600,34 @@ pub fn uninstall() -> Result<()> {
         std::fs::remove_dir_all(SYSTEM_DIR)?;
         println!("removed: {SYSTEM_DIR}");
     }
+    // The sockets of what was just stopped. Only a socket (a path that is anything else is not ours to
+    // remove), and only one nothing listens on: a standalone mode started by hand keeps its own
+    use std::os::unix::fs::FileTypeExt;
+    let is_socket = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_socket())
+            && std::os::unix::net::UnixStream::connect(p).is_err()
+    };
+    if is_root {
+        for p in [crate::ipc::DAEMON_SOCKET, crate::output::corehid::HELPER_SOCKET] {
+            if is_socket(Path::new(p)) && std::fs::remove_file(p).is_ok() {
+                println!("removed: {p}");
+            }
+        }
+    }
+    let standalone_socket = user
+        .home
+        .join("Library/Application Support/key-remapper/standalone.sock");
+    if is_socket(&standalone_socket) {
+        let arg = standalone_socket.display().to_string();
+        let removed = if is_root {
+            as_user(&user, &["__user-file", "remove", &arg], None).is_ok()
+        } else {
+            std::fs::remove_file(&standalone_socket).is_ok()
+        };
+        if removed {
+            println!("removed: {arg}");
+        }
+    }
     Ok(())
 }
 
