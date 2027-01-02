@@ -333,7 +333,7 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
     let devices = s.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
     let seize: Vec<&Value> = devices
         .iter()
-        .filter(|d| d.get("grab").and_then(Value::as_str).is_some_and(|g| g != "Ignore"))
+        .filter(|d| d.get("grab").and_then(Value::as_str) == Some("Seize"))
         .collect();
     let closed: Vec<String> = seize
         .iter()
@@ -342,17 +342,18 @@ pub fn diagnose(f: &Facts) -> Vec<Check> {
         .collect();
     if standalone {
         // standalone does not seize devices
+    } else if !ready {
+        // Devices are looked at only once the virtual keyboard is there, so the list says nothing yet
+        out.push(check(
+            Level::Warn,
+            "keyboards",
+            "waiting for the virtual keyboard (nothing is seized until it is ready)",
+        ));
     } else if seize.is_empty() {
         out.push(
             check(Level::Warn, "keyboards", "no keyboard is being remapped")
                 .fix("`key-remapper devices` shows what is connected and which settings apply"),
         );
-    } else if !ready {
-        out.push(check(
-            Level::Warn,
-            "keyboards",
-            format!("{} waiting for the virtual keyboard (not seized yet)", seize.len()),
-        ));
     } else if !closed.is_empty() {
         out.push(
             check(Level::Fail, "keyboards", format!("cannot open: {}", closed.join(", ")))
@@ -635,6 +636,35 @@ mod tests {
         let r = report_json(&diagnose(&f));
         assert_eq!(r["ok"], true);
         assert!(r["checks"].as_array().unwrap().iter().any(|c| c["level"] == "warn"));
+    }
+
+    #[test]
+    fn keyboards_line() {
+        // A mouse that is only observed is not a keyboard being remapped
+        let mut f = healthy();
+        set(
+            &mut f,
+            "/devices",
+            json!([
+                { "id": 1, "device": "Kbd", "grab": "Seize", "opened": true },
+                { "id": 2, "device": "Mouse", "grab": "Observe", "opened": false },
+            ]),
+        );
+        let c = diagnose(&f);
+        assert_eq!(level_of(&c, "keyboards"), Level::Ok);
+        assert!(
+            c.iter().any(|c| c.title == "keyboards" && c.detail == "1 seized"),
+            "{c:?}"
+        );
+        // Before the virtual keyboard is ready no device has been looked at: say that, not "no keyboard"
+        let mut f = healthy();
+        set(&mut f, "/ready", json!(false));
+        set(&mut f, "/devices", json!([]));
+        let c = diagnose(&f);
+        assert!(
+            c.iter().any(|c| c.title == "keyboards" && c.detail.contains("waiting")),
+            "{c:?}"
+        );
     }
 
     #[test]

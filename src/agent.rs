@@ -55,10 +55,14 @@ pub fn run() -> ! {
         // Connect (retry every second while disconnected)
         if client.borrow().is_none() && tick % 20 == 1 {
             match Client::connect(Path::new(ipc::DAEMON_SOCKET), "agent") {
-                Ok((c, reader)) => {
+                Ok((mut c, reader)) => {
                     log!("Connected to the daemon");
                     warned = false;
                     let alive = Arc::new(AtomicBool::new(true));
+                    // Say at once that we are here, so that `doctor` right after a restart does not report
+                    // the agent missing until the next heartbeat
+                    let input_monitoring = macos::check_permissions(false, false).input_monitoring;
+                    let _ = c.send(&Msg::AgentState { input_monitoring });
                     *client.borrow_mut() = Some((c, alive.clone()));
                     last = None;
                     std::thread::spawn(move || {

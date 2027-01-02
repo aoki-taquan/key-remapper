@@ -102,7 +102,7 @@
 
 - MacBook 内蔵キーボードの占有は OS の変更で壊れうる (macOS 26.4 のベータで一時的に
   Karabiner 含め全滅した前例がある)。そのときは standalone に切り替えれば動く
-- `text:` は US 配列の ASCII のみ
+- `text:` は ASCII のみ。US 配列か JIS 配列 (`text_layout`) のキーを押す
 - standalone モードでは、キーボードごとの条件・メディアキー等の出力・Secure Input 中の動作が使えない
 
 ## ソースの構成

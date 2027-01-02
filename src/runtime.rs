@@ -56,10 +56,16 @@ pub fn default_loader() -> Loader {
     Arc::new(|p: &Path| config::load(p))
 }
 
+/// Whether the config could not be loaded at start: the runtime then keeps trying (see `retry_at`)
+static INITIAL_LOAD_FAILED: AtomicBool = AtomicBool::new(false);
+/// How long to wait before trying a config that did not load again
+const RETRY: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub fn load_or_empty(path: &Path, loader: &Loader) -> Arc<Config> {
     match loader(path) {
         Ok(c) => Arc::new(c),
         Err(e) => {
+            INITIAL_LOAD_FAILED.store(true, Ordering::SeqCst);
             log!("{e:#}\nRemapping is disabled until the config is fixed (it reloads automatically on save)");
             Arc::new(config::parse("").unwrap())
         }
@@ -86,6 +92,11 @@ pub struct Runtime {
     exit_requested: Option<String>,
     loader: Loader,
     loading: bool,
+    /// Set while the config does not load: when to try again. The files it includes are not known
+    /// then (the list comes with a config that loaded), so a fix in one of them would go unnoticed
+    retry_at: Option<Instant>,
+    /// The last load error reported, so that retrying does not repeat it
+    last_error: String,
     reload_tx: Option<crate::macos::MainSender<anyhow::Result<Config>>>,
     /// Where state (toggles, variables, pause) is saved, and what was last saved
     state_path: Option<PathBuf>,
@@ -128,6 +139,10 @@ impl Runtime {
             exit_requested: None,
             loader: Arc::new(|p: &Path| config::load(p)),
             loading: false,
+            retry_at: INITIAL_LOAD_FAILED
+                .load(Ordering::SeqCst)
+                .then(|| Instant::now() + RETRY),
+            last_error: String::new(),
             reload_tx: None,
             state_path: None,
             saved: Persist::default(),
@@ -272,12 +287,19 @@ impl Runtime {
                     hook(self);
                     self.on_reload = Some(hook);
                 }
+                self.retry_at = None;
+                self.last_error.clear();
                 log!("Reloaded config");
             }
             Err(e) => {
-                log!("Config reload failed (keeping previous config): {e:#}");
-                let first = format!("{e:#}").lines().next().unwrap_or("").to_string();
-                (self.effects)(&Out::Notice(format!("Config error: {first}")));
+                let text = format!("{e:#}");
+                self.retry_at = Some(Instant::now() + RETRY);
+                if text != self.last_error {
+                    log!("Config reload failed (keeping previous config): {text}");
+                    let first = text.lines().next().unwrap_or("").to_string();
+                    (self.effects)(&Out::Notice(format!("Config error: {first}")));
+                    self.last_error = text;
+                }
             }
         }
     }
@@ -290,7 +312,11 @@ impl Runtime {
         }
         let now = stamps(&self.cfg_path, self.engine.config());
         let hup = HUP.swap(false, Ordering::SeqCst);
-        if hup || self.reload_requested || now != self.stamp {
+        let retry = !self.loading && self.retry_at.is_some_and(|t| Instant::now() >= t);
+        if retry {
+            self.retry_at = None;
+        }
+        if hup || retry || self.reload_requested || now != self.stamp {
             self.stamp = now;
             self.reload_requested = false;
             self.reload();

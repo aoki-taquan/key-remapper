@@ -85,7 +85,7 @@ See also [Troubleshooting](docs/install.md#troubleshooting).
 ## How it works
 
 ```
-physical keyboard/mouse ─(seize)→ daemon (root) ─stdin→ helper (root, CoreHID virtual keyboard/mouse) ─→ macOS
+physical keyboard/mouse ─(seize)→ daemon (root) ─socket→ helper (root, CoreHID virtual keyboard/mouse) ─→ macOS
                                     ↑ frontmost app, input source    ↓ requests to run shell:/open:/notify:
                                agent (user session) ←────────────────┘
 ```
@@ -107,8 +107,9 @@ See [docs/architecture.md](docs/architecture.md) for details.
   what the daemon sends; the program that reads your keys does not hold it. Keystrokes are never logged
   (unless you explicitly enable debug logging) and never sent over the network. There is no
   network access, analytics, or telemetry.
-- The helper verifies its parent's code signature (same team, identifier, hardened runtime) and
-  refuses to start otherwise, so other programs cannot inject input through the virtual keyboard.
+- The helper takes reports only from the daemon: it connects to a socket only root can open and checks
+  the code signature of what listens there (same team, identifier, hardened runtime), so other programs
+  cannot inject input through the virtual keyboard.
 - The daemon only accepts privileged requests from programs with its own code signature.
 - See [PRIVACY.md](PRIVACY.md).
 
@@ -129,8 +130,8 @@ uninstall / restart / version / help
 -c, --config PATH                     use another config file
 ```
 
-Logs: `/Library/Logs/key-remapper/daemon.log` (readable by admins), `~/Library/Logs/key-remapper/agent.log`,
-`~/Library/Logs/key-remapper/standalone.log`
+Logs: `/Library/Logs/key-remapper/daemon.log` (readable by admins), `/Library/Logs/key-remapper/vhid.log` (the helper, same),
+`~/Library/Logs/key-remapper/agent.log`, `~/Library/Logs/key-remapper/standalone.log`
 
 ## Development
 

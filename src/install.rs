@@ -554,7 +554,7 @@ pub fn install(standalone: bool, config: Option<&Path>, sign: Option<SignOpts>) 
         user.name,
         if standalone { " (and Accessibility)" } else { "" },
         if helper_installed {
-            "\nThe virtual keyboard needs one more permission, for its helper only. macOS shows no dialog for it:\n  System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later;\n  Accessibility before that): add, with full control,\n  /Library/Application Support/key-remapper/key-remapper-vhid.app\n  (easiest: run the next line to show it in Finder, and drag it into that list)\n  open -R \"/Library/Application Support/key-remapper/key-remapper-vhid.app\"\n`key-remapper doctor` tells whether anything is still missing."
+            "\nThe virtual keyboard needs one more permission, for its helper only. macOS shows no dialog for it:\n  System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later;\n  `key-remapper doctor` names the list on older versions): add, with full control,\n  /Library/Application Support/key-remapper/key-remapper-vhid.app\n  (easiest: run the next line to show it in Finder, and drag it into that list)\n  open -R \"/Library/Application Support/key-remapper/key-remapper-vhid.app\"\n`key-remapper doctor` tells whether anything is still missing."
         } else {
             ""
         }

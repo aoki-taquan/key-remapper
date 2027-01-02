@@ -114,18 +114,14 @@ pub fn render(devices: &[DeviceInfo]) -> String {
     );
 
     w.push_str("# ---- The keyboards connected when this file was made ----\n");
-    w.push_str("# The names (after \"devices.\") are yours to change; they are used in `devices = [...]` below.\n\n");
+    w.push_str("# The names (after \"devices.\") are yours to change; they are used in `devices = [...]` below.\n");
+    w.push_str("# Uncomment the ones you name there.\n\n");
     if keyboards.is_empty() {
         w.push_str("# (no keyboard was found; `key-remapper devices` lists what is connected)\n\n");
     }
     for k in &keyboards {
-        let _ = write!(
-            w,
-            "# {}\n[devices.{}]\n{}\n",
-            comment(&k.dev.product),
-            k.name,
-            selector(k.dev)
-        );
+        let sel: String = selector(k.dev).lines().map(|l| format!("# {l}\n")).collect();
+        let _ = write!(w, "# {}\n# [devices.{}]\n{sel}\n", comment(&k.dev.product), k.name);
     }
 
     if !mice.is_empty() {
@@ -247,15 +243,20 @@ mod tests {
     fn generated_config_loads_and_changes_nothing() {
         let text = render(&sample());
         let c = crate::config::parse(&text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
-        let names: Vec<&str> = c.devices.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["internal", "realforce_87_us"], "{text}");
+        // Nothing is live, not even the device names (an unused name would be a `check` warning)
+        assert!(c.devices.is_empty(), "{text}");
+        assert!(crate::lint::warnings(&c).is_empty(), "{text}");
         // No virtual device, and nothing is remapped yet
         assert!(!text.contains("Virtual"), "{text}");
         for d in sample() {
             assert!(c.device_mapping(&d).is_empty());
         }
-        assert!(text.contains("vendor_id = 0x0853\nproduct_id = 0x0146\n"));
-        assert!(text.contains("product = \"Apple Internal Keyboard\"\n"));
+        let on = uncommented(&text);
+        let c = crate::config::parse(&on).unwrap_or_else(|e| panic!("{e:#}\n{on}"));
+        let names: Vec<&str> = c.devices.iter().map(|d| d.name.as_str()).take(2).collect();
+        assert_eq!(names, ["internal", "realforce_87_us"], "{on}");
+        assert!(on.contains("vendor_id = 0x0853\nproduct_id = 0x0146\n"));
+        assert!(on.contains("product = \"Apple Internal Keyboard\"\n"));
         assert!(text.contains("devices = [\"realforce_87_us\"]"));
     }
 
@@ -301,9 +302,11 @@ mod tests {
         );
         // A hostile product name cannot break out of its string or its comment
         let text = render(&devices);
-        let c = crate::config::parse(&text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
-        assert_eq!(c.devices.len(), 6);
-        assert!(!text.contains("\n[x]"));
+        crate::config::parse(&text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+        let on = uncommented(&text);
+        let c = crate::config::parse(&on).unwrap_or_else(|e| panic!("{e:#}\n{on}"));
+        assert_eq!(c.devices.len(), 6, "{on}");
+        assert!(!text.contains("\n[x]") && !on.contains("\n[x]"));
     }
 
     #[test]

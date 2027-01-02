@@ -225,7 +225,7 @@ func start(vendorID: UInt32, productID: UInt32) async {
     guard let kb = HIDVirtualDevice(properties: kbProps) else {
         // Two things make this fail: macOS has not been told to let this helper control the Mac (it decides
         // that without a dialog), or the entitlement is missing from the signature
-        say("error cannot create HIDVirtualDevice (keyboard). Allow /Library/Application Support/key-remapper/key-remapper-vhid.app in System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later; Accessibility before that). If it is allowed, the signature lacks the entitlement com.apple.developer.hid.virtual.device")
+        say("error cannot create HIDVirtualDevice (keyboard). Allow /Library/Application Support/key-remapper/key-remapper-vhid.app in System Settings > Privacy & Security > System & App Protection Override (macOS 27.3 and later; `key-remapper doctor` names the list on older versions). If it is allowed, the signature lacks the entitlement com.apple.developer.hid.virtual.device")
         try? await Task.sleep(for: retryAfter)
         exit(1)
     }
@@ -236,7 +236,7 @@ func start(vendorID: UInt32, productID: UInt32) async {
     let ptProps = HIDVirtualDevice.Properties(
         descriptor: Data(pointingDescriptor),
         vendorID: vendorID,
-        productID: productID + 1,
+        productID: productID &+ 1,
         transport: .virtual,
         product: "key-remapper Virtual Pointing"
     )
