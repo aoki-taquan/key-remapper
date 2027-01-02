@@ -214,7 +214,7 @@ impl Runtime {
     pub fn apply(&mut self, outs: Vec<Out>) {
         for o in send_to_output(self.out.as_mut(), outs) {
             match o {
-                Out::Shell(_) | Out::Open(_) | Out::Notify(_) | Out::Hook(_) => (self.effects)(&o),
+                Out::Shell(_) | Out::Open(_) | Out::Notify(_) | Out::Notice(_) | Out::Hook(_) => (self.effects)(&o),
                 Out::Reload => self.reload_requested = true,
                 Out::Exit(reason) => self.exit_requested = Some(reason),
                 _ => {}
@@ -277,7 +277,7 @@ impl Runtime {
             Err(e) => {
                 log!("Config reload failed (keeping previous config): {e:#}");
                 let first = format!("{e:#}").lines().next().unwrap_or("").to_string();
-                (self.effects)(&Out::Notify(format!("Config error: {first}")));
+                (self.effects)(&Out::Notice(format!("Config error: {first}")));
             }
         }
     }
@@ -460,7 +460,7 @@ pub fn effect_parts(o: &Out) -> Option<(&'static str, String)> {
     match o {
         Out::Shell(s) | Out::Hook(s) => Some(("shell", s.clone())),
         Out::Open(s) => Some(("open", s.clone())),
-        Out::Notify(s) => Some(("notify", s.clone())),
+        Out::Notify(s) | Out::Notice(s) => Some(("notify", s.clone())),
         _ => None,
     }
 }

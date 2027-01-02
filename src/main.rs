@@ -75,8 +75,9 @@ Configuration:
 Control the running instance:
   status [--json]                  Show state (layers, variables, devices); --json for scripts
   doctor [--json]                  Check the installation and permissions, and say how to fix what is wrong
-  approve                          Show the commands in the config that are not approved, so do not run;
-                                   with sudo, approve them (daemon mode)
+  approve                          Show what in the config is not approved, so does not run (daemon mode)
+  sudo key-remapper approve [--yes] [--config PATH]
+                                   Show what the config adds, ask, and approve it
   reload                           Reload the config (also happens automatically on save)
   pause / resume                   Pause / resume
 
@@ -285,8 +286,9 @@ fn real_main() -> Result<()> {
             }
         }
         "approve" => {
+            let yes = args.take_flag("--yes");
             args.done()?;
-            approve::run(&cfg_path, explicit.is_some())?;
+            approve::run(&cfg_path, explicit.is_some(), yes)?;
         }
         "reload" | "pause" | "resume" => {
             let msg = match cmd.as_str() {

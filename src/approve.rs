@@ -32,6 +32,10 @@ fn commands_in(a: &Action, out: &mut BTreeSet<String>) {
         Action::Open(s) => {
             out.insert(format!("open:{s}"));
         }
+        // The text is the config's, and a text per key would name the key to whoever can read notifications
+        Action::Notify(s) => {
+            out.insert(format!("notify:{s}"));
+        }
         Action::Macro(v) => v.iter().for_each(|a| commands_in(a, out)),
         Action::TapHold(t) => {
             commands_in(&t.tap, out);
@@ -51,6 +55,8 @@ pub fn hook_item(cfg: &Config) -> Option<String> {
     let cmd = cfg.settings.on_layer_change.as_ref()?;
     let mut names: Vec<&str> = cfg.layers.iter().map(|l| l.name.as_str()).collect();
     names.sort_unstable();
+    // Quoted, so that a layer called "a, b" is not mistaken for two
+    let names: Vec<String> = names.iter().map(|n| format!("{n:?}")).collect();
     Some(format!("on_layer_change:{cmd}  (layers: {})", names.join(", ")))
 }
 
@@ -122,82 +128,125 @@ impl Gate {
         match o {
             Out::Shell(s) => self.approved.contains(&format!("shell:{s}")),
             Out::Open(s) => self.approved.contains(&format!("open:{s}")),
+            Out::Notify(s) => self.approved.contains(&format!("notify:{s}")),
             Out::Hook(_) => self.hook_ok,
             _ => true,
         }
     }
 }
 
-/// `key-remapper approve`. As root: show what the config adds and drops, and make the list match the
+/// What `key-remapper approve` without root has to say, from the daemon's status reply (None if nothing
+/// answered). Err is the text for the cases where the list does not apply
+pub fn waiting(status: Option<&serde_json::Value>) -> std::result::Result<Vec<String>, String> {
+    let Some(status) = status else {
+        return Err("key-remapper is not running, so there is nothing to ask. Commands are approved for the daemon: `sudo key-remapper install`, then `sudo key-remapper approve`.".into());
+    };
+    if status.get("mode").and_then(|m| m.as_str()) == Some("standalone") {
+        return Err("Standalone mode runs every command in the config: it has no root side to approve them.".into());
+    }
+    match status.get("unapproved").map(|v| serde_json::from_value::<Vec<String>>(v.clone())) {
+        Some(Ok(list)) => Ok(list),
+        _ => Err("The running daemon is older than this command and runs every command in the config. Reinstall to have them approved: `sudo key-remapper install`.".into()),
+    }
+}
+
+/// `key-remapper approve`. As root: show what the config adds and drops, ask, and make the list match the
 /// config. Otherwise: show what is waiting
-pub fn run(cfg_path: &Path, explicit: bool) -> Result<()> {
+pub fn run(cfg_path: &Path, explicit: bool, yes: bool) -> Result<()> {
     let status = match crate::ipc::request(&crate::ipc::Msg::Status) {
         Ok(crate::ipc::Msg::StatusReply { status }) => Some(status),
         _ => None,
     };
     if unsafe { libc::geteuid() } != 0 {
-        let waiting: Vec<String> = status
-            .as_ref()
-            .and_then(|s| s.get("unapproved"))
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_else(|| {
-                // No daemon to ask (or an older one): show what the config has
-                crate::config::load(cfg_path)
-                    .map(|c| items(&c).into_iter().collect())
-                    .unwrap_or_default()
-            });
-        if waiting.is_empty() {
-            println!("Nothing is waiting for approval.");
-        } else {
-            println!("Not approved, so these do not run:");
-            for w in &waiting {
-                println!("  {w}");
+        if explicit {
+            anyhow::bail!(
+                "--config is for `sudo key-remapper approve`; without sudo this shows what the running daemon holds back"
+            );
+        }
+        match waiting(status.as_ref()) {
+            Err(why) => println!("{why}"),
+            Ok(list) if list.is_empty() => println!("Nothing is waiting for approval."),
+            Ok(list) => {
+                println!("Not approved, so these do not run:");
+                list.iter().for_each(|w| println!("  {w}"));
+                println!("\nTo approve them: sudo key-remapper approve");
             }
-            println!("\nTo approve them: sudo key-remapper approve");
         }
         return Ok(());
     }
     // The config the daemon uses, unless one was given
-    let user = crate::install::target_user()?;
+    let user =
+        crate::install::target_user().context("run it with sudo from your own account: `sudo key-remapper approve`")?;
     let path: PathBuf = if explicit {
         cfg_path.to_path_buf()
     } else {
         status
             .as_ref()
+            .filter(|s| s.get("mode").and_then(|m| m.as_str()) == Some("daemon"))
             .and_then(|s| s.get("config"))
             .and_then(|v| v.as_str())
             .map(PathBuf::from)
             .unwrap_or_else(|| user.home.join(".config/key-remapper/config.toml"))
     };
+    // Read once: what is shown below is what gets approved, whatever happens to the file meanwhile
     let cfg = crate::daemon::user_loader(Some(user.uid))(&path)?;
-    let (added, dropped) = approve_config(&cfg, Path::new(PATH))?;
+    let list = Path::new(PATH);
+    let want = items(&cfg);
+    let have = load(list);
+    let added: Vec<&String> = want.difference(&have).collect();
+    let dropped: Vec<&String> = have.difference(&want).collect();
     println!("config: {}", path.display());
-    if added.is_empty() && dropped.is_empty() {
+    if added.is_empty() && dropped.is_empty() && list.exists() {
         println!("Nothing to approve: the list already matches the config.");
-    }
-    if !added.is_empty() {
-        println!("Approved:");
-        added.iter().for_each(|a| println!("  {a}"));
+        return Ok(());
     }
     if !dropped.is_empty() {
         println!("No longer in the config, so no longer approved:");
         dropped.iter().for_each(|a| println!("  {a}"));
+    }
+    if !added.is_empty() {
+        println!("To approve (keys will be able to run these):");
+        added.iter().for_each(|a| println!("  {a}"));
+        if !yes && !confirm("Approve them? [y/N] ")? {
+            println!("Nothing was changed.");
+            return Ok(());
+        }
+    }
+    save(list, &want)?;
+    if !added.is_empty() {
+        println!("Approved.");
     }
     // The daemon reads the list when it loads the config
     let _ = crate::ipc::request(&crate::ipc::Msg::Reload);
     Ok(())
 }
 
-/// Make the approved list exactly what `cfg` has. Returns (newly approved, no longer approved)
-pub fn approve_config(cfg: &Config, list: &Path) -> Result<(Vec<String>, Vec<String>)> {
-    let want = items(cfg);
-    let have = load(list);
-    let added = want.difference(&have).cloned().collect();
-    let dropped = have.difference(&want).cloned().collect();
-    if want != have || !list.exists() {
-        save(list, &want)?;
+/// Ask on the terminal. Without one there is nobody to ask: say how to go on instead of guessing
+fn confirm(prompt: &str) -> Result<bool> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        anyhow::bail!("not a terminal, so cannot ask: read the list above and run it again with --yes");
     }
-    Ok((added, dropped))
+    print!("{prompt}");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    stdin.lock().read_line(&mut line)?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes"))
+}
+
+/// What installing does about the list. The first time (no list yet) the commands the config has are
+/// approved: installing is the administrator's decision about this config. After that the list is left
+/// alone, so that installing an update does not approve what was slipped into the config since.
+/// Returns (approved now, still waiting)
+pub fn at_install(cfg: &Config, list: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let want = items(cfg);
+    if list.exists() {
+        let have = load(list);
+        return Ok((Vec::new(), want.difference(&have).cloned().collect()));
+    }
+    save(list, &want)?;
+    Ok((want.into_iter().collect(), Vec::new()))
 }
 
 #[cfg(test)]
@@ -227,7 +276,8 @@ h = "left_arrow"
         assert_eq!(
             got,
             [
-                "on_layer_change:bar --update  (layers: base, nav)",
+                "notify:hello",
+                "on_layer_change:bar --update  (layers: \"base\", \"nav\")",
                 "open:Safari",
                 "shell:lock",
                 "shell:say a",
@@ -239,16 +289,19 @@ h = "left_arrow"
     fn only_approved_commands_pass() {
         let c = cfg(TEXT);
         let none = Gate::new(&c, BTreeSet::new());
-        assert_eq!(none.pending.len(), 4);
+        assert_eq!(none.pending.len(), 5);
         assert!(!none.allows(&Out::Shell("say a".into())));
         assert!(!none.allows(&Out::Open("Safari".into())));
         assert!(!none.allows(&Out::Hook("export ...; bar --update".into())));
-        // Not a command: nothing to approve
-        assert!(none.allows(&Out::Notify("hello".into())));
+        assert!(!none.allows(&Out::Notify("hello".into())));
+        // What key-remapper itself says is not the config's to approve
+        assert!(none.allows(&Out::Notice("Config error".into())));
 
         let all = Gate::new(&c, items(&c));
         assert!(all.pending.is_empty());
         assert!(all.allows(&Out::Shell("say a".into())));
+        assert!(all.allows(&Out::Notify("hello".into())));
+        assert!(!all.allows(&Out::Notify("k_a".into())));
         assert!(all.allows(&Out::Hook("export ...; bar --update".into())));
         // The same program with other arguments is another command
         assert!(!all.allows(&Out::Shell("say b".into())));
@@ -269,25 +322,14 @@ h = "left_arrow"
     }
 
     #[test]
-    fn the_list_follows_the_config() {
+    fn the_list_file() {
         let dir = std::env::temp_dir().join(format!("krm-approve-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let list = dir.join("approved.json");
         assert!(load(&list).is_empty());
-        let (added, dropped) = approve_config(&cfg(TEXT), &list).unwrap();
-        assert_eq!((added.len(), dropped.len()), (4, 0));
-        let (added, dropped) = approve_config(&cfg("[layers.base]\na = \"shell:say a\"\n"), &list).unwrap();
-        assert_eq!(
-            (added.len(), dropped),
-            (
-                0,
-                vec![
-                    "on_layer_change:bar --update  (layers: base, nav)".to_string(),
-                    "open:Safari".into(),
-                    "shell:lock".into(),
-                ]
-            )
-        );
+        save(&list, &items(&cfg(TEXT))).unwrap();
+        assert_eq!(load(&list).len(), 5);
+        save(&list, &items(&cfg("[layers.base]\na = \"shell:say a\"\n"))).unwrap();
         assert_eq!(load(&list).into_iter().collect::<Vec<_>>(), ["shell:say a"]);
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&list).unwrap().permissions().mode() & 0o777, 0o600);
@@ -295,5 +337,55 @@ h = "left_arrow"
         std::fs::write(&list, "{").unwrap();
         assert!(load(&list).is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Installing approves what the config has only the first time
+    #[test]
+    fn installing_again_approves_nothing_new() {
+        let dir = std::env::temp_dir().join(format!("krm-approve-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("approved.json");
+        let first = cfg("[layers.base]\na = \"shell:say a\"\n");
+        assert_eq!(
+            at_install(&first, &list).unwrap(),
+            (vec!["shell:say a".to_string()], vec![])
+        );
+        let later = cfg("[layers.base]\na = \"shell:say a\"\nb = \"shell:evil\"\n");
+        assert_eq!(
+            at_install(&later, &list).unwrap(),
+            (vec![], vec!["shell:evil".to_string()])
+        );
+        assert_eq!(load(&list).into_iter().collect::<Vec<_>>(), ["shell:say a"]);
+        // An empty list is still a list: a config with no commands at first install approves none later
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(at_install(&cfg(""), &list).unwrap(), (vec![], vec![]));
+        assert_eq!(at_install(&later, &list).unwrap().1.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A layer called "a, b" and the layers "a" and "b" are different approvals
+    #[test]
+    fn layer_names_are_quoted() {
+        let one = cfg("[settings]\non_layer_change = \"x\"\n[layers.base]\n[layers.\"a, b\"]\nq = \"q\"\n");
+        let two =
+            cfg("[settings]\non_layer_change = \"x\"\n[layers.base]\n[layers.a]\nq = \"q\"\n[layers.b]\nq = \"q\"\n");
+        assert_ne!(hook_item(&one), hook_item(&two));
+    }
+
+    #[test]
+    fn what_approve_says_without_root() {
+        use serde_json::json;
+        assert!(waiting(None).unwrap_err().contains("not running"));
+        assert!(
+            waiting(Some(&json!({"mode": "standalone", "unapproved": null})))
+                .unwrap_err()
+                .contains("Standalone")
+        );
+        assert!(waiting(Some(&json!({"mode": "daemon"}))).unwrap_err().contains("older"));
+        assert_eq!(waiting(Some(&json!({"mode": "daemon", "unapproved": []}))), Ok(vec![]));
+        assert_eq!(
+            waiting(Some(&json!({"mode": "daemon", "unapproved": ["shell:x"]}))),
+            Ok(vec!["shell:x".to_string()])
+        );
     }
 }

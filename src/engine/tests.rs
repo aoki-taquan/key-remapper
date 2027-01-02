@@ -46,7 +46,7 @@ impl T {
                 Out::Pointer { dx, dy, v, h } => format!("ptr({dx},{dy},{v},{h})"),
                 Out::Shell(s) | Out::Hook(s) => format!("shell:{s}"),
                 Out::Open(s) => format!("open:{s}"),
-                Out::Notify(s) => format!("notify:{s}"),
+                Out::Notify(s) | Out::Notice(s) => format!("notify:{s}"),
                 Out::Reload => "reload".into(),
                 Out::Exit(_) => "exit".into(),
             });

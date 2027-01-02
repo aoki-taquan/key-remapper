@@ -97,6 +97,7 @@ fn show(o: &Out) -> String {
         Out::Repeat { usage } => format!("*{}", usage.name()),
         Out::Pointer { dx, dy, v, h } => format!("pointer({dx},{dy} scroll {v},{h})"),
         Out::Shell(s) | Out::Hook(s) => format!("shell:{s}"),
+        Out::Notice(s) => format!("notify:{s}"),
         Out::Open(s) => format!("open:{s}"),
         Out::Notify(s) => format!("notify:{s}"),
         Out::Reload => "reload".into(),

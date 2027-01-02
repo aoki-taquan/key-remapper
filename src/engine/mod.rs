@@ -56,6 +56,8 @@ pub enum Out {
     Shell(String),
     Open(String),
     Notify(String),
+    /// A notification key-remapper itself wants shown (a config error, say), not one the config asked for
+    Notice(String),
     /// settings.on_layer_change, as the shell command to run (the layer names are set in front of it)
     Hook(String),
     Reload,
