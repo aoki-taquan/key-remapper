@@ -215,7 +215,8 @@ if your certificate belongs to the same team. `key-remapper status` tells you wh
 differs from the command's version.
 
 The first install shows what the config runs or shows (`shell:`, `open:`, `notify:`,
-`on_layer_change`) and asks whether to approve it. Installing again approves nothing: one added later does
+`on_layer_change`) and asks whether to approve it (run without a terminal it
+approves nothing). Installing again approves nothing: one added later does
 nothing until you run `sudo key-remapper approve` ([configuration.md](configuration.md#notes)). When coming
 from 0.3.x this install is the first one, and so is one after `uninstall`, which removes the list.
 

@@ -229,8 +229,14 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
     let held_log = Arc::new(std::sync::atomic::AtomicU64::new(0));
     Runtime::install("daemon", cfg_path, cfg.clone(), out, move |o| {
         if let Some((kind, arg)) = runtime::effect_parts(o) {
+            let hook = matches!(o, crate::engine::Out::Hook(_));
+            // Nothing is logged for what is held back here or for secure entry below: the config chooses
+            // which keys ask for an effect, so a line per refusal would record those keys being pressed
+            // while the login password, or any password, is typed
             if !USER_PRESENT.load(Ordering::SeqCst) {
-                log!("At the login window; not running {kind}");
+                if hook {
+                    runtime::owe_hook();
+                }
                 return;
             }
             // What the config asks for runs only if an administrator approved it, and never while a
@@ -240,10 +246,7 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
                 // Checked first: in a password field not even "not approved" is said, since that too
                 // would tell that one of the keys the config chose was pressed
                 if macos::secure_input() {
-                    ipc::log_rate_limited(&held_log, || {
-                        format!("Not running {kind}: secure keyboard entry is on (a password is being typed)")
-                    });
-                    if matches!(o, crate::engine::Out::Hook(_)) {
+                    if hook {
                         runtime::owe_hook();
                     }
                     return;
@@ -274,9 +277,12 @@ pub fn run(cfg_path: PathBuf, allow_uids: Vec<u32>) -> Result<()> {
             if n == 0 {
                 // Do not log arguments (command contents) so no secrets end up in the log
                 ipc::log_rate_limited(&held_log, || format!("Could not run {kind}: agent is not connected"));
-                if matches!(o, crate::engine::Out::Hook(_)) {
+                if hook {
                     runtime::owe_hook();
                 }
+            } else if hook {
+                // This report carries the current layers, so an earlier one that was held back is moot
+                runtime::hook_sent();
             }
         }
     });

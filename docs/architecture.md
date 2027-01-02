@@ -101,6 +101,12 @@ While another user is at the console (fast user switching), devices are not seiz
     code as you, and the script is not told which key was pressed.
   - Standalone mode has no root side and none of these rules: there everything runs as you, and macOS
     itself hides keys from it during secure entry.
+  - A copy you signed yourself (`install --sign`) trusts whatever carries your certificate. A program of
+    yours that can use that certificate from your keychain can sign itself the same way and pass as the
+    agent: it is then told which approved commands run, and when. The published release is signed with a
+    certificate such a program does not have.
+  - Whatever you run with `sudo` runs as root, key-remapper's installer included. Keep the copy you
+    install from where other programs cannot replace it before you do.
 - `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
   key press matched, because that would be a stream of what is being typed.
 - `status` returns neither the keys being pressed nor how many. Keys are never logged (except with

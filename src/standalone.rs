@@ -98,7 +98,11 @@ pub fn run(cfg_path: PathBuf) -> Result<()> {
                         return;
                     }
                     let m = hid_mapping(&cfg, &info);
-                    applier.send(info.clone(), m.clone());
+                    // Nothing to map: leave the keyboard alone, it may carry a mapping the user set with
+                    // hidutil themselves
+                    if !m.is_empty() {
+                        applier.send(info.clone(), m.clone());
+                    }
                     known.borrow_mut().insert(dev, (info, m));
                 }
             },

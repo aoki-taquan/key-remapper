@@ -222,7 +222,7 @@ include したファイルを保存しても、本体と同じように自動で
   設定はあなたのどのプログラムからでも書き換えられるファイルなので、そういうプログラムがあなたの打鍵で
   好きなコマンドを走らせるのを防ぐための決まり ([理由](architecture.ja.md#セキュリティ))。レイヤーを
   足したり名前を変えたりすると、`on_layer_change` の承認がもう一度要る。パスワード欄にフォーカスがある間
-  (Secure Keyboard Entry) は、どれも行わない
+  (Secure Keyboard Entry) は、どれも行わない。`reload` を割り当てたキーもその間は何もしない。ログにも残さない
 - `on_layer_change` のコマンドは、キーで切り替えたレイヤー (押している間の `layer:`、one-shot、toggle) の
   組が変わるたびに、`sh -c` であなたの権限で実行する (`shell:` と同じく agent が実行する)。
   `KEY_REMAPPER_LAYER` にいちばん上のレイヤー、`KEY_REMAPPER_LAYERS` に全部を上から順に、最後を base
@@ -230,10 +230,11 @@ include したファイルを保存しても、本体と同じように自動で
   `when` で有効になるレイヤーは知らせない。ログイン画面では何も実行しない。レイヤーを知る手段は
   これだけで、`key-remapper status` はレイヤーを答えない
 - `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
+  (standalone モードでは後。その時点で macOS が `[[device_map]]` を適用済みのため)
 
 ## 状態の保存
 
 `toggle:` で切り替えたレイヤー、`var:` の値、一時停止は
-`/Library/Application Support/key-remapper/state/state.json` (standalone は
+`/Library/Application Support/key-remapper/state/current/state.json` (standalone は
 `~/Library/Application Support/key-remapper/state.json`) に保存し、再起動や設定の再読み込みのあとも戻す。
 設定から消えたレイヤーは外れる。

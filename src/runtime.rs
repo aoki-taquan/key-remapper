@@ -72,6 +72,10 @@ static HOOK_OWED: AtomicBool = AtomicBool::new(false);
 pub fn owe_hook() {
     HOOK_OWED.store(true, Ordering::SeqCst);
 }
+
+pub fn hook_sent() {
+    HOOK_OWED.store(false, Ordering::SeqCst);
+}
 /// How long to wait before trying a config that did not load again
 const RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -157,7 +161,7 @@ impl Runtime {
             retry_at: INITIAL_LOAD_FAILED
                 .load(Ordering::SeqCst)
                 .then(|| Instant::now() + RETRY),
-            last_error: INITIAL_ERROR.lock().unwrap().clone(),
+            last_error: String::new(),
             reload_tx: None,
             state_path: None,
             saved: Persist::default(),
@@ -312,7 +316,10 @@ impl Runtime {
                 let text = format!("{e:#}");
                 self.retry_at = Some(Instant::now() + RETRY);
                 if text != self.last_error {
-                    log!("Config reload failed (keeping previous config): {text}");
+                    // The failure at start is in the log already, but nobody has been notified of it
+                    if std::mem::take(&mut *INITIAL_ERROR.lock().unwrap()) != text {
+                        log!("Config reload failed (keeping previous config): {text}");
+                    }
                     let first = text.lines().next().unwrap_or("").to_string();
                     (self.effects)(&Out::Notice(format!("Config error: {first}")));
                     self.last_error = text;
@@ -378,7 +385,7 @@ pub fn default_state_path() -> Option<PathBuf> {
             let is_dir = std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir());
             if !is_dir || std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).is_err() {
                 let why = made.err().map(|e| e.to_string()).unwrap_or_default();
-                log!("Cannot use {} for saved state {why}", d.display());
+                log!("Cannot use {} for saved state: {why}", d.display());
                 return None;
             }
         }

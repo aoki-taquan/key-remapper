@@ -226,7 +226,12 @@ pub fn run(cfg_path: &Path, explicit: bool, yes: bool) -> Result<()> {
 pub fn shown(item: &str) -> String {
     item.chars()
         .flat_map(|c| {
-            if c.is_control() {
+            // Control characters, and the invisible ones that reorder or hide text (bidi marks and
+            // overrides, zero-width characters, line separators, tags). The backslash too, so that an
+            // escape printed here cannot be confused with the same characters in the command
+            let hidden = matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+            if c.is_control() || hidden || c == '\\' {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]
@@ -393,6 +398,7 @@ h = "left_arrow"
         assert_eq!(at_install(&cfg(""), &list, never).unwrap(), (vec![], vec![]));
         assert_eq!(at_install(&later, &list, never).unwrap().1.len(), 2);
         assert_eq!(shown("shell:echo \u{1b}[2K\rok"), "shell:echo \\u{1b}[2K\\rok");
+        assert_eq!(shown("a\u{202e}b\u{200b}\u{9b}\\n"), "a\\u{202e}b\\u{200b}\\u{9b}\\\\n");
         std::fs::remove_dir_all(&dir).ok();
     }
 
