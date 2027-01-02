@@ -227,13 +227,13 @@ include したファイルを保存しても、本体と同じように自動で
   組が変わるたびに、`sh -c` であなたの権限で実行する (`shell:` と同じく agent が実行する)。
   `KEY_REMAPPER_LAYER` にいちばん上のレイヤー、`KEY_REMAPPER_LAYERS` に全部を上から順に、最後を base
   として入れる (`nav,num,base`)。一瞬だけ押すレイヤーでは、押したときと離したときの 2 回実行する。
-  `when` で有効になるレイヤーは知らせない。ログイン画面では何も実行しない。ステータスバーの側から
-  定期的に読むなら `key-remapper status --json` がある
+  `when` で有効になるレイヤーは知らせない。ログイン画面では何も実行しない。レイヤーを知る手段は
+  これだけで、`key-remapper status` はレイヤーを答えない
 - `leader_timeout_ms` は列全体の制限時間。非常口は `[[device_map]]` の前の物理キーで判定する
 
 ## 状態の保存
 
 `toggle:` で切り替えたレイヤー、`var:` の値、一時停止は
-`/Library/Application Support/key-remapper/state.json` (standalone は
+`/Library/Application Support/key-remapper/state/state.json` (standalone は
 `~/Library/Application Support/key-remapper/state.json`) に保存し、再起動や設定の再読み込みのあとも戻す。
 設定から消えたレイヤーは外れる。

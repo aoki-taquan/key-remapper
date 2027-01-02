@@ -81,10 +81,18 @@ While another user is at the console (fast user switching), devices are not seiz
     `on_layer_change` is told the layer names, so it is approved together with them.
   - None of them happens while macOS has Secure Keyboard Entry on (a password field has the focus).
 
+  - `key-remapper status` says nothing that follows from a key: no layers, no variables, no caps-word
+    or leader state, no count of pressed keys. Any program of yours can ask for the status, and a config
+    could otherwise set a layer or a variable per key. A status bar gets the layers from
+    `on_layer_change`, which is approved.
+
+  - The saved state (toggled layers, variables) is in a directory only root can enter, so that not even
+    the size or the time of the file shows.
+
   What remains:
-  - `key-remapper status` tells any program of yours the active layers and the variables. A config
-    written for the purpose can set one per key, and a program that keeps asking can then follow what
-    is typed, password fields included. **This is a known gap, not yet closed.**
+  - A key the config sends can have an effect any program can see (the volume, the caps lock state).
+    A rewritten config can use that to tell a few keys apart, at the price of those keys visibly
+    misbehaving.
   - With N approved commands, a rewritten config can bind them to keys of its choosing and tell N groups
     of keys apart by which one runs.
   - A script that an approved command runs can be replaced by the same programs; they could already run
@@ -93,7 +101,7 @@ While another user is at the console (fast user switching), devices are not seiz
     itself hides keys from it during secure entry.
 - `explain` simulates key presses in its own process; the daemon has no way to report which rule a real
   key press matched, because that would be a stream of what is being typed.
-- `status` never returns the keys being pressed (only a count). Keys are never logged (except with
+- `status` returns neither the keys being pressed nor how many. Keys are never logged (except with
   `KEY_REMAPPER_LOG=debug`).
 - The config is read with the user's privileges, not root (regular files only, up to 1 MiB, 5 s timeout).
 - During installation, writes under the home directory and signing happen with the user's
