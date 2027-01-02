@@ -26,7 +26,7 @@ key-remapper は物理キーボードを占有 (seize) して、変換したキ�
 ### Release から (Rust 不要)
 
 ```sh
-v=v0.3.1
+v=v0.4.0
 curl -LO https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz
 shasum -a 256 -c <(curl -sL https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz.sha256)
 tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
@@ -197,7 +197,7 @@ Developer ID の秘密鍵は特定のアプリ用に絞れず、持っていれ�
 (Settings > Environments > `release`): デプロイ元を `v*` のタグだけにして、承認者を必須にする。
 こうすると、ワークフローのファイルを書き換えられても、自分が承認するまでその実行は鍵を読めない。
 ワークフローは証明書をビルドの後で取り込み、パッケージ化の前に消す。
-公開せずにワークフローを試すには、`-rc` を付けたタグを push する (`Cargo.toml` が 0.3.1 なら `v0.3.1-rc1`)。
+公開せずにワークフローを試すには、`-rc` を付けたタグを push する (`Cargo.toml` が 0.4.0 なら `v0.4.0-rc1`)。
 下書きのプレリリースができるので、確認したらタグと一緒に消す。
 自分の Mac だけに置いておきたいなら secrets は設定せず、手元で `make dist` して tarball を自分で Release に上げる。
 

@@ -26,7 +26,7 @@ If you are unsure and already have Karabiner's driver, start with vhid and move 
 ### From a Release (no Rust needed)
 
 ```sh
-v=v0.3.1
+v=v0.4.0
 curl -LO https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz
 shasum -a 256 -c <(curl -sL https://github.com/aoki-taquan/key-remapper/releases/download/$v/key-remapper-$v-macos-universal.tar.gz.sha256)
 tar xzf key-remapper-$v-macos-universal.tar.gz && cd key-remapper-$v-macos-universal
@@ -201,8 +201,8 @@ these as environment secrets, not repository secrets, and protect the environmen
 (Settings > Environments > `release`): allow deployments from `v*` tags only, and require a reviewer.
 A run then waits for your approval before it can read the key, even if the workflow file was changed.
 The workflow imports the certificate only after the build and removes it before packaging.
-To try the workflow without publishing, push a tag with an `-rc` suffix (`v0.3.1-rc1` while `Cargo.toml`
-says 0.3.1): it produces a draft prerelease, which you delete afterwards together with the tag.
+To try the workflow without publishing, push a tag with an `-rc` suffix (`v0.4.0-rc1` while `Cargo.toml`
+says 0.4.0): it produces a draft prerelease, which you delete afterwards together with the tag.
 To keep the key on your Mac only, leave the secrets unset, run `make dist` locally, and upload the tarball
 to the Release yourself.
 
